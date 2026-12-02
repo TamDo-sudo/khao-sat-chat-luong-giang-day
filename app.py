@@ -13,7 +13,7 @@ HERO_DESC = "Chọn một nhóm tiêu chí bên dưới để đánh giá chất
 SHEET_URL = "https://script.google.com/macros/s/AKfycbwbZF_WRJ_dRaRpAKyoCaGukqvxynzsK13xvJBpMNot1CAtkMFQjxKWyidQS-9JOa1bXg/exec"
 
 # Mật khẩu chung cho TẤT CẢ nhà quản lý (đổi chuỗi bên dưới trước khi lưu)
-ADMIN_SHARED_PASSWORD = "HUST_70nam"
+ADMIN_SHARED_PASSWORD = "HUST_QuanLy@2026"
 
 BG, BLUE, ACCENT, INK = "#F6EFE4", "#DCEFF6", "#F47C5A", "#1F354D"
 
@@ -542,4 +542,59 @@ if st.session_state.cur:
 
 st.markdown("### Các nhóm tiêu chí khảo sát")
 cols = st.columns(4)
-for
+for idx, s in enumerate(SURVEYS):
+    with cols[idx % 4]:
+        score_txt = f"<div class='gcs-muted'>Điểm: <b>{done[s['id']]}/5</b></div>" if s["id"] in done else "<div class='gcs-muted'>&nbsp;</div>"
+        st.markdown(
+            f"""
+            <div class="gcs-card">
+                <div style="font-size:1.8rem;">{s['icon']}</div>
+                <h3>{s['title']}</h3>
+                <div class="gcs-muted">{s['desc']}</div>
+                {score_txt}
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+        btn_label = "Làm lại" if s["id"] in done else "Bắt đầu"
+        if st.button(btn_label, key=f"open_{s['id']}", use_container_width=True):
+            st.session_state.cur = s["id"]
+            st.rerun()
+
+st.markdown("### Kết quả & Gợi ý giải pháp")
+if not done:
+    st.markdown(
+        '<div class="gcs-card"><p>Hoàn thành ít nhất 1 nhóm khảo sát để xem biểu đồ điểm và gợi ý giải pháp.</p></div>',
+        unsafe_allow_html=True,
+    )
+else:
+    lowest_id = sorted(done.keys(), key=lambda k: done[k])[0]
+    lowest_survey = next(s for s in SURVEYS if s["id"] == lowest_id)
+    bars_html = []
+    for s in SURVEYS:
+        if s["id"] in done:
+            v = done[s["id"]]
+            lbl, col = level(v)
+            bars_html.append(
+                f'<div class="bar-row"><span>{s["title"]}</span>'
+                f'<div class="bar-track"><div class="bar-fill" style="width:{v*20:.0f}%;background:{col};"></div></div>'
+                f'<b>{v}/5 · {lbl}</b></div>'
+            )
+    tips_li = "".join(f"<li>{t}</li>" for t in lowest_survey["tips"])
+    c_left, c_right = st.columns([1, 1.4])
+    with c_left:
+        st.markdown(f'<div class="gcs-card">{build_radar_svg(done)}</div>', unsafe_allow_html=True)
+    with c_right:
+        st.markdown(
+            f'<div class="gcs-card">{"".join(bars_html)}'
+            f'<div class="tips-box"><b>Gợi ý cải thiện cho "{lowest_survey["title"]}"</b><ul>{tips_li}</ul></div></div>',
+            unsafe_allow_html=True,
+        )
+    st.download_button(
+        label="📥 Tải lộ trình cải thiện (.md)",
+        data=build_markdown_report(done),
+        file_name="lo_trinh_cai_thien.md",
+        mime="text/markdown",
+    )
+
+render_qr_card(APP_URL, title="📱 Mã QR chia sẻ link khảo sát")
