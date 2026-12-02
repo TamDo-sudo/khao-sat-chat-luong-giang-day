@@ -1,672 +1,537 @@
-import base64
-import hashlib
-import hmac
-import html
-import os
-import secrets
-import sqlite3
-from contextlib import contextmanager
-from datetime import datetime
-
-import pandas as pd
+import json
+import math
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
 import streamlit as st
 
+# ===== PHẦN 1: GIAO DIỆN & CẤU HÌNH =====
+APP_NAME = "Khảo sát chất lượng giảng dạy"
+HERO_TITLE = "Khảo sát chất lượng<br>giảng dạy"
+HERO_DESC = "Chọn một nhóm tiêu chí bên dưới để đánh giá chất lượng giảng dạy và nhận gợi ý cải thiện học tập phù hợp."
+SHEET_URL = "https://script.google.com/macros/s/AKfycbwbZF_WRJ_dRaRpAKyoCaGukqvxynzsK13xvJBpMNot1CAtkMFQjxKWyidQS-9JOa1bXg/exec"
 
-DATABASE_PATH = os.environ.get("SURVEY_DATABASE_PATH", "surveys.db")
+BG, BLUE, ACCENT, INK = "#F6EFE4", "#DCEFF6", "#F47C5A", "#1F354D"
 
-# ===== CHỮ HIỂN THỊ TRÊN TRANG SINH VIÊN: chỉ sửa chữ nằm giữa hai dấu " " =====
-TEN_UNG_DUNG = "Khảo sát chất lượng giảng dạy"
-TIEU_DE_TRANG = "Khảo sát chất lượng giảng dạy"
-LOI_CHAO = (
-    "Chào bạn! Mình đang tìm hiểu mức độ hài lòng về chất lượng giảng dạy ở đại học. "
-    "Câu trả lời thật lòng của bạn rất có giá trị."
+# ===== PHẦN 2: NỘI DUNG 4 NHÓM KHẢO SÁT (bạn có thể sửa câu hỏi/gợi ý tại đây) =====
+SURVEYS = [
+    {
+        "id": "A",
+        "icon": "📚",
+        "title": "Nội dung & Phương pháp",
+        "desc": "Bài giảng, truyền đạt, ví dụ thực tế",
+        "qs": [
+            "Nội dung bài giảng được trình bày rõ ràng, logic và dễ theo dõi.",
+            "Giảng viên kết hợp linh hoạt phương pháp giảng dạy và ví dụ minh họa sinh động.",
+            "Tài liệu, giáo trình và slide học tập hỗ trợ hiệu quả cho việc tự học."
+        ],
+        "tips": [
+            "Đọc trước đề cương và slide bài giảng 15 phút trước giờ lên lớp.",
+            "Ghi chú theo sơ đồ ý chính (Cornell hoặc Mindmap) cho các chương trọng tâm.",
+            "Trao đổi nhóm 3 – 4 bạn sau buổi học để hệ thống hóa các khái niệm khó."
+        ],
+    },
+    {
+        "id": "B",
+        "icon": "⏰",
+        "title": "Tổ chức & Thời lượng",
+        "desc": "Tiến độ, phân bổ giờ học, đúng giờ",
+        "qs": [
+            "Thời lượng giảng dạy được phân bổ hợp lý giữa lý thuyết và thực hành/thảo luận.",
+            "Lịch trình học tập và kế hoạch kiểm tra được thông báo rõ ràng từ đầu học phần.",
+            "Giảng viên đảm bảo tiến độ môn học và duy trì nề nếp lớp học nghiêm túc."
+        ],
+        "tips": [
+            "Lập lịch ôn tập theo mốc từng tuần dựa trên đề cương chi tiết môn học.",
+            "Chia nhỏ bài tập lớn thành từng mốc hoàn thành trước hạn ít nhất 2 ngày.",
+            "Tận dụng giờ thảo luận trên lớp để giải quyết ngay phần kiến thức chưa rõ."
+        ],
+    },
+    {
+        "id": "C",
+        "icon": "💬",
+        "title": "Tương tác & Hỗ trợ",
+        "desc": "Giải đáp, phản hồi, khuyến khích",
+        "qs": [
+            "Giảng viên cởi mở, lắng nghe và giải đáp thấu đáo thắc mắc của sinh viên.",
+            "Sinh viên được khuyến khích đặt câu hỏi, phản biện và tham gia xây dựng bài.",
+            "Giảng viên phản hồi kịp thời kết quả bài tập, kiểm tra để sinh viên cải thiện."
+        ],
+        "tips": [
+            "Chuẩn bị sẵn 1 – 2 câu hỏi cụ thể trước mỗi buổi học hoặc giờ tư vấn.",
+            "Chủ động gửi email hoặc trao đổi trực tiếp với giảng viên khi gặp vướng mắc.",
+            "Ghi lại nhận xét từ bài kiểm tra giữa kỳ để điều chỉnh cách làm bài cuối kỳ."
+        ],
+    },
+    {
+        "id": "D",
+        "icon": "🏫",
+        "title": "Kiểm tra & Môi trường",
+        "desc": "Đánh giá công bằng, học liệu, không gian",
+        "qs": [
+            "Hình thức kiểm tra, đánh giá phản ánh đúng mục tiêu và chuẩn đầu ra môn học.",
+            "Tiêu chí chấm điểm công khai, minh bạch và công bằng với sinh viên.",
+            "Điều kiện phòng học, thiết bị và nền tảng học tập trực tuyến đáp ứng tốt nhu cầu học."
+        ],
+        "tips": [
+            "Đối chiếu bài ôn tập với chuẩn đầu ra của từng chương trước kỳ thi.",
+            "Khai thác thư viện số và học liệu mở của trường để mở rộng bài tập luyện tập.",
+            "Góp ý xây dựng về cơ sở vật chất hoặc học liệu ngay trong phần phản hồi cuối kỳ."
+        ],
+    },
+]
+
+# ===== PHẦN 3: CẤU HÌNH TRANG & CSS GIAO DIỆN =====
+st.set_page_config(page_title=APP_NAME, page_icon="🎓", layout="wide")
+
+st.markdown(
+    f"""
+    <style>
+    @import url('https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;600;800&display=swap');
+
+    html, body, [class*="css"], .stApp {{
+        font-family: 'Be Vietnam Pro', system-ui, sans-serif !important;
+        background-color: {BG} !important;
+        color: {INK} !important;
+    }}
+    section[data-testid="stSidebar"] {{
+        background-color: #fbf7f0 !important;
+        border-right: 1px solid #eadfcf !important;
+    }}
+    .block-container {{
+        max-width: 980px !important;
+        padding-top: 1.8rem !important;
+        padding-bottom: 3rem !important;
+    }}
+    .hero {{
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 20px;
+        padding: 28px 32px;
+        border-radius: 24px;
+        border: 1px solid #cde4ec;
+        background: linear-gradient(120deg, {BLUE}, #f3ece0);
+        margin-bottom: 14px;
+    }}
+    .hero h1 {{
+        margin: 0 0 10px 0;
+        font-size: 2.1rem;
+        font-weight: 800;
+        line-height: 1.2;
+        color: {INK};
+    }}
+    .hero p {{
+        margin: 0 0 14px 0;
+        line-height: 1.55;
+        color: {INK};
+    }}
+    .badge {{
+        display: inline-block;
+        margin: 0 8px 6px 0;
+        padding: 7px 14px;
+        border-radius: 999px;
+        background: #ffffff;
+        font-weight: 600;
+        font-size: 0.88rem;
+        color: {INK};
+    }}
+    .dots {{
+        background: #ffffff;
+        border: 2px solid #334155;
+        border-radius: 14px;
+        padding: 16px 20px;
+        letter-spacing: 4px;
+        font-size: 1.3rem;
+        white-space: nowrap;
+    }}
+    .dots i {{
+        color: {ACCENT};
+        font-style: normal;
+    }}
+    .prog-wrap {{
+        height: 10px;
+        border-radius: 9px;
+        background: #e7dccb;
+        margin: 12px 0 6px 0;
+        overflow: hidden;
+    }}
+    .prog-fill {{
+        height: 100%;
+        background: {ACCENT};
+        border-radius: 9px;
+    }}
+    .gcs-card {{
+        background: #ffffff;
+        border: 1px solid #eadfcf;
+        border-radius: 18px;
+        padding: 20px 22px;
+        margin-bottom: 12px;
+        box-shadow: 0 2px 10px rgba(80, 60, 30, 0.05);
+    }}
+    .gcs-card h3 {{
+        margin: 6px 0 4px 0;
+        font-size: 1.15rem;
+        font-weight: 800;
+        color: {INK};
+    }}
+    .gcs-muted {{
+        color: #64748b;
+        font-size: 0.88rem;
+    }}
+    .bar-row {{
+        display: grid;
+        grid-template-columns: 170px 1fr 130px;
+        gap: 10px;
+        align-items: center;
+        margin: 10px 0;
+    }}
+    .bar-track {{
+        height: 12px;
+        background: #eee6d8;
+        border-radius: 9px;
+        overflow: hidden;
+    }}
+    .bar-fill {{
+        height: 100%;
+        border-radius: 9px;
+    }}
+    .tips-box {{
+        background: #f0f9ff;
+        border-left: 4px solid #0284c7;
+        border-radius: 10px;
+        padding: 12px 18px;
+        margin-top: 14px;
+    }}
+    div.stButton > button {{
+        border-radius: 999px !important;
+        background-color: {ACCENT} !important;
+        color: #ffffff !important;
+        border: none !important;
+        font-weight: 600 !important;
+        padding: 0.45rem 1.2rem !important;
+    }}
+    div.stButton > button:hover {{
+        opacity: 0.92;
+    }}
+    </style>
+    """,
+    unsafe_allow_html=True,
 )
-GOI_Y_THEM = "Bạn có góp ý gì thêm để cải thiện chất lượng giảng dạy và học tập không?"
-# ================================================================================
 
-DIEM_LABELS = {
-    1: "1 - Hoàn toàn không đồng ý",
-    2: "2 - Không đồng ý",
-    3: "3 - Bình thường",
-    4: "4 - Đồng ý",
-    5: "5 - Hoàn toàn đồng ý",
-}
-
-# Hình minh họa trên banner (SVG nhỏ, nhúng thẳng vào code, không cần tải thêm file)
-HINH_MINH_HOA_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 270">
-<circle cx="188" cy="140" r="118" fill="#FFF8EE"/>
-<circle cx="300" cy="62" r="15" fill="#FFD66B"/>
-<circle cx="58" cy="78" r="6" fill="#F27D5B"/>
-<circle cx="84" cy="44" r="4" fill="#8DBB4F"/>
-<rect x="36" y="224" width="292" height="9" rx="4.5" fill="#EBCDB8"/>
-<rect x="78" y="82" width="196" height="128" rx="12" fill="#FFFFFF" stroke="#3D3D3D" stroke-width="4"/>
-<path d="M58 210H294L284 225H68Z" fill="#F27D5B"/>
-<rect x="102" y="106" width="112" height="11" rx="5.5" fill="#DDF1F8"/>
-<circle cx="116" cy="148" r="9" fill="#FFFFFF" stroke="#3D3D3D" stroke-width="3"/>
-<circle cx="148" cy="148" r="9" fill="#FFFFFF" stroke="#3D3D3D" stroke-width="3"/>
-<circle cx="180" cy="148" r="9" fill="#FFFFFF" stroke="#3D3D3D" stroke-width="3"/>
-<circle cx="212" cy="148" r="9" fill="#F27D5B" stroke="#3D3D3D" stroke-width="3"/>
-<circle cx="244" cy="148" r="9" fill="#FFFFFF" stroke="#3D3D3D" stroke-width="3"/>
-<rect x="102" y="176" width="72" height="9" rx="4.5" fill="#EBCDB8"/>
-<path d="M300 224H330L326 192H304Z" fill="#F2B8A2"/>
-<path d="M315 192C302 174 302 154 315 140C328 154 328 174 315 192Z" fill="#8DBB4F"/>
-<path d="M312 196C296 192 288 178 290 166C306 168 316 180 312 196Z" fill="#A8CF6B"/>
-<path d="M318 196C334 192 342 178 340 166C324 168 314 180 318 196Z" fill="#A8CF6B"/>
-</svg>"""
-HINH_MINH_HOA = base64.b64encode(HINH_MINH_HOA_SVG.encode()).decode()
-
-# Giao diện: màu sắc, bo góc, banner. Màu chính/nền khác nằm ở .streamlit/config.toml
-GIAO_DIEN_CSS = """
-<style>
-@import url('https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap');
-.stApp, .stApp h1, .stApp h2, .stApp h3, .stApp button, .stApp input, .stApp textarea {
-    font-family: 'Be Vietnam Pro', 'Segoe UI', sans-serif;
-}
-[data-testid="stAppDeployButton"] { display: none; }
-.block-container { max-width: 1000px; }
-
-div.stButton > button, div.stDownloadButton > button,
-div.stFormSubmitButton > button {
-    border-radius: 999px;
-    border: 0;
-    background-color: #F27D5B;
-    color: #FFFFFF;
-    font-weight: 700;
-    padding: 0.55rem 1.6rem;
-}
-div.stButton > button:hover, div.stDownloadButton > button:hover,
-div.stFormSubmitButton > button:hover {
-    background-color: #E0653F;
-    color: #FFFFFF;
-}
-div.stButton > button:disabled {
-    background-color: #EBCDB8;
-    color: #FFFFFF;
-    cursor: not-allowed;
-}
-
-.stMarkdown .hero {
-    display: flex;
-    align-items: center;
-    gap: 2rem;
-    background: #DDF1F8;
-    border-radius: 28px;
-    padding: 2rem 2.4rem;
-    margin-bottom: 1.5rem;
-}
-.stMarkdown .hero h1 {
-    font-size: 2.3rem;
-    font-weight: 800;
-    line-height: 1.2;
-    color: #26425A;
-    margin: 0 0 0.7rem 0;
-    padding: 0;
-}
-.stMarkdown .hero p {
-    max-width: 34rem;
-    margin: 0 0 1rem 0;
-    line-height: 1.6;
-}
-.stMarkdown .hero .chips span {
-    display: inline-block;
-    background: #FFFFFF;
-    border-radius: 999px;
-    padding: 0.3rem 0.95rem;
-    margin: 0 0.45rem 0.45rem 0;
-    font-size: 0.9rem;
-    font-weight: 600;
-}
-.stMarkdown .hero img {
-    width: 300px;
-    max-width: 38%;
-    flex-shrink: 0;
-}
-.stMarkdown .cam-on {
-    background: #FBE4E4;
-    border-radius: 28px;
-    padding: 2rem 2.4rem;
-    margin-bottom: 1rem;
-}
-.stMarkdown .cam-on h2 { margin: 0 0 0.5rem 0; padding: 0; }
-.stMarkdown .cam-on p { margin: 0; line-height: 1.6; }
-@media (max-width: 700px) {
-    .stMarkdown .hero { flex-direction: column; padding: 1.5rem; }
-    .stMarkdown .hero h1 { font-size: 1.8rem; }
-    .stMarkdown .hero img { max-width: 75%; }
-}
-</style>
-"""
+# ===== PHẦN 4: TRẠNG THÁI & HÀM XỬ LÝ =====
+if "user" not in st.session_state:
+    st.session_state.user = None
+if "ans" not in st.session_state:
+    st.session_state.ans = {}
+if "done" not in st.session_state:
+    st.session_state.done = {}
+if "cur" not in st.session_state:
+    st.session_state.cur = None
+if "view" not in st.session_state:
+    st.session_state.view = "home"
+if "admin_rows" not in st.session_state:
+    st.session_state.admin_rows = None
 
 
-@contextmanager
-def ket_noi():
-    connection = sqlite3.connect(DATABASE_PATH, timeout=15)
-    connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA foreign_keys = ON")
-    try:
-        yield connection
-        connection.commit()
-    except Exception:
-        connection.rollback()
-        raise
-    finally:
-        connection.close()
+def level(v: float):
+    if v >= 4.0:
+        return "Tốt", "#6bbf59"
+    if v >= 3.0:
+        return "Khá / Cần lưu ý", "#e8b04c"
+    return "Cần cải thiện", "#e5684a"
 
 
-def khoi_tao_du_lieu():
-    with ket_noi() as connection:
-        connection.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS settings (
-                key TEXT PRIMARY KEY,
-                value TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS surveys (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                title TEXT NOT NULL,
-                description TEXT NOT NULL DEFAULT '',
-                is_open INTEGER NOT NULL DEFAULT 1,
-                created_at TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS questions (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                survey_id INTEGER NOT NULL REFERENCES surveys(id) ON DELETE CASCADE,
-                text TEXT NOT NULL,
-                position INTEGER NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS responses (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                survey_id INTEGER NOT NULL REFERENCES surveys(id) ON DELETE CASCADE,
-                comment TEXT NOT NULL DEFAULT '',
-                submitted_at TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS ratings (
-                response_id INTEGER NOT NULL REFERENCES responses(id) ON DELETE CASCADE,
-                question_id INTEGER NOT NULL REFERENCES questions(id) ON DELETE CASCADE,
-                score INTEGER NOT NULL CHECK (score BETWEEN 1 AND 5),
-                PRIMARY KEY (response_id, question_id)
-            );
-            """
-        )
-
-
-def co_mat_khau():
-    with ket_noi() as connection:
-        return connection.execute(
-            "SELECT value FROM settings WHERE key = 'manager_password_hash'"
-        ).fetchone()
-
-
-def luu_mat_khau(mat_khau):
-    muoi = secrets.token_bytes(16)
-    bam = hashlib.pbkdf2_hmac("sha256", mat_khau.encode(), muoi, 310_000)
-    with ket_noi() as connection:
-        connection.execute(
-            "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
-            ("manager_password_hash", f"{muoi.hex()}:{bam.hex()}"),
-        )
-
-
-def xac_thuc_mat_khau(mat_khau):
-    row = co_mat_khau()
-    if row is None:
-        return False
-    muoi_hex, bam_dung = row["value"].split(":", maxsplit=1)
-    bam_nhap = hashlib.pbkdf2_hmac(
-        "sha256", mat_khau.encode(), bytes.fromhex(muoi_hex), 310_000
-    ).hex()
-    return hmac.compare_digest(bam_nhap, bam_dung)
-
-
-def lay_khao_sat(dang_mo=False):
-    query = "SELECT * FROM surveys"
-    if dang_mo:
-        query += " WHERE is_open = 1"
-    with ket_noi() as connection:
-        return connection.execute(query + " ORDER BY id DESC").fetchall()
-
-
-def lay_cau_hoi(ma_khao_sat):
-    with ket_noi() as connection:
-        return connection.execute(
-            "SELECT * FROM questions WHERE survey_id = ? ORDER BY position, id",
-            (ma_khao_sat,),
-        ).fetchall()
-
-
-def dinh_dang_thoi_gian(gia_tri):
-    try:
-        return datetime.fromisoformat(gia_tri).strftime("%d/%m/%Y %H:%M")
-    except ValueError:
-        return gia_tri
-
-
-def luu_phan_hoi(ma_khao_sat, diem_so, gop_y):
-    thoi_gian = datetime.now().astimezone().isoformat(timespec="seconds")
-    with ket_noi() as connection:
-        cursor = connection.execute(
-            "INSERT INTO responses (survey_id, comment, submitted_at) VALUES (?, ?, ?)",
-            (ma_khao_sat, gop_y.strip(), thoi_gian),
-        )
-        connection.executemany(
-            "INSERT INTO ratings (response_id, question_id, score) VALUES (?, ?, ?)",
-            [
-                (cursor.lastrowid, ma_cau_hoi, diem)
-                for ma_cau_hoi, diem in diem_so.items()
-            ],
-        )
-
-
-def lay_ket_qua(ma_khao_sat):
-    with ket_noi() as connection:
-        cau_hoi = connection.execute(
-            """
-            SELECT q.id, q.text, AVG(r.score) AS diem_trung_binh,
-                   COUNT(r.score) AS so_luot
-            FROM questions q
-            LEFT JOIN ratings r ON r.question_id = q.id
-            WHERE q.survey_id = ?
-            GROUP BY q.id, q.text, q.position
-            ORDER BY q.position, q.id
-            """,
-            (ma_khao_sat,),
-        ).fetchall()
-        phan_hoi = connection.execute(
-            """
-            SELECT id, comment, submitted_at
-            FROM responses WHERE survey_id = ? ORDER BY id DESC
-            """,
-            (ma_khao_sat,),
-        ).fetchall()
-        diem = connection.execute(
-            """
-            SELECT q.text AS tieu_chi, r.score, r.response_id
-            FROM ratings r
-            JOIN questions q ON q.id = r.question_id
-            WHERE q.survey_id = ?
-            ORDER BY r.response_id, q.position
-            """,
-            (ma_khao_sat,),
-        ).fetchall()
-    return cau_hoi, phan_hoi, diem
-
-
-def van_ban_csv_an_toan(gia_tri):
-    van_ban = str(gia_tri)
-    if van_ban.lstrip(" \t\r\n").startswith(("=", "+", "-", "@")):
-        return "'" + van_ban
-    return van_ban
-
-
-def man_hinh_dang_nhap():
-    st.title("🔐 Khu vực quản lý")
-    if co_mat_khau() is None:
-        st.info(
-            "Lần đầu sử dụng, hãy tạo mật khẩu quản lý và chỉ chia sẻ mật khẩu "
-            "này với người được phép xem kết quả."
-        )
-        with st.form("tao_mat_khau"):
-            mat_khau = st.text_input("Tạo mật khẩu (ít nhất 10 ký tự)", type="password")
-            nhap_lai = st.text_input("Nhập lại mật khẩu", type="password")
-            gui = st.form_submit_button("Tạo tài khoản quản lý")
-        if gui:
-            if len(mat_khau) < 10:
-                st.error("Mật khẩu cần có ít nhất 10 ký tự.")
-            elif mat_khau != nhap_lai:
-                st.error("Hai mật khẩu chưa khớp. Hãy thử lại.")
-            else:
-                luu_mat_khau(mat_khau)
-                st.session_state.da_dang_nhap = True
-                st.rerun()
+def post_to_sheet(payload: dict):
+    if not SHEET_URL:
         return
+    try:
+        data = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(
+            SHEET_URL,
+            data=data,
+            headers={"Content-Type": "text/plain;charset=utf-8"},
+            method="POST",
+        )
+        urllib.request.urlopen(req, timeout=6)
+    except Exception:
+        pass
 
-    with st.form("dang_nhap"):
-        mat_khau = st.text_input("Mật khẩu quản lý", type="password")
-        gui = st.form_submit_button("Đăng nhập")
-    if gui:
-        if xac_thuc_mat_khau(mat_khau):
-            st.session_state.da_dang_nhap = True
-            st.rerun()
-        else:
-            st.error("Mật khẩu chưa đúng. Vui lòng thử lại.")
+
+def fetch_admin_rows(key: str):
+    url = f"{SHEET_URL}?key={urllib.parse.quote(key)}"
+    req = urllib.request.Request(url, method="GET")
+    with urllib.request.urlopen(req, timeout=8) as resp:
+        return json.loads(resp.read().decode("utf-8"))
 
 
-def hien_thi_banner():
-    st.markdown(
-        '<div class="hero"><div>'
-        f"<h1>{html.escape(TIEU_DE_TRANG)}</h1>"
-        f"<p>{html.escape(LOI_CHAO)}</p>"
-        '<div class="chips"><span>Ẩn danh</span><span>Chỉ mất vài phút</span>'
-        "<span>Không cần đăng nhập</span></div></div>"
-        f'<img src="data:image/svg+xml;base64,{HINH_MINH_HOA}" alt="">'
-        "</div>",
-        unsafe_allow_html=True,
+def build_radar_svg(done_map: dict) -> str:
+    n = len(SURVEYS)
+    r, c = 85, 110
+
+    def pt(i, v):
+        ang = 2 * math.pi * i / n
+        return c + r * v / 5 * math.sin(ang), c - r * v / 5 * math.cos(ang)
+
+    rings = []
+    for k in range(1, 6):
+        pts = " ".join(f"{pt(i, k)[0]:.1f},{pt(i, k)[1]:.1f}" for i in range(n))
+        rings.append(f'<polygon points="{pts}" fill="none" stroke="#e2d8c6"/>')
+
+    poly_pts = " ".join(
+        f"{pt(i, done_map.get(s['id'], 0))[0]:.1f},{pt(i, done_map.get(s['id'], 0))[1]:.1f}"
+        for i, s in enumerate(SURVEYS)
+    )
+    labels = []
+    for i, s in enumerate(SURVEYS):
+        x, y = pt(i, 5.95)
+        labels.append(
+            f'<text x="{x:.1f}" y="{y:.1f}" font-size="9" text-anchor="middle" fill="{INK}">{s["title"]}</text>'
+        )
+    return (
+        f'<svg viewBox="-35 0 290 225" width="100%">'
+        f'{"".join(rings)}'
+        f'<polygon points="{poly_pts}" fill="rgba(244,124,90,.3)" stroke="{ACCENT}" stroke-width="2"/>'
+        f'{"".join(labels)}'
+        f"</svg>"
     )
 
 
-def lam_lai_khao_sat(ma_khao_sat):
-    for khoa in list(st.session_state):
-        if khoa.startswith((f"diem_{ma_khao_sat}_", f"gop_y_{ma_khao_sat}", f"xong_{ma_khao_sat}")):
-            del st.session_state[khoa]
+def build_markdown_report(done_map: dict) -> str:
+    ordered = sorted(done_map.keys(), key=lambda k: done_map[k])
+    lines = ["# BÁO CÁO & GỢI Ý CẢI THIỆN HỌC TẬP", ""]
+    for s in SURVEYS:
+        if s["id"] in done_map:
+            lines.append(f"- **{s['title']}**: {done_map[s['id']]}/5")
+    for sid in ordered[:2]:
+        s = next(x for x in SURVEYS if x["id"] == sid)
+        lines.extend(["", f"## Trọng tâm gợi ý: {s['title']}"])
+        for idx, tip in enumerate(s["tips"], 1):
+            lines.append(f"- Bước {idx}: {tip}")
+    return "\n".join(lines) + "\n"
 
 
-def trang_sinh_vien():
-    hien_thi_banner()
-    khao_sat = lay_khao_sat(dang_mo=True)
-    if not khao_sat:
-        st.info("Hiện chưa có khảo sát nào đang mở. Bạn quay lại sau nhé!")
-        return
-
-    theo_ma = {dong["id"]: dong for dong in khao_sat}
-    if len(theo_ma) > 1:
-        ma_khao_sat = st.selectbox(
-            "Chọn khảo sát đang mở",
-            list(theo_ma),
-            format_func=lambda ma: theo_ma[ma]["title"],
-        )
+# ===== PHẦN 5: THANH BÊN (SIDEBAR) =====
+with st.sidebar:
+    st.markdown(f"## {APP_NAME}")
+    u = st.session_state.user
+    if u:
+        st.caption(f"👤 {u['name']} · {u['year']}")
     else:
-        ma_khao_sat = next(iter(theo_ma))
-    thong_tin = theo_ma[ma_khao_sat]
-    if len(theo_ma) == 1:
-        st.subheader(thong_tin["title"])
-    if thong_tin["description"]:
-        st.write(thong_tin["description"])
+        st.caption("Chưa đăng nhập")
 
-    if st.session_state.get(f"xong_{ma_khao_sat}"):
-        st.markdown(
-            '<div class="cam-on"><h2>Cảm ơn bạn đã chia sẻ!</h2>'
-            "<p>Câu trả lời của bạn đã được ghi nhận ẩn danh và sẽ giúp mình hiểu "
-            "rõ hơn việc học của sinh viên.</p></div>",
-            unsafe_allow_html=True,
-        )
-        st.button(
-            "Gửi thêm một phản hồi khác",
-            on_click=lam_lai_khao_sat,
-            args=(ma_khao_sat,),
-        )
-        return
-
-    cau_hoi = lay_cau_hoi(ma_khao_sat)
-    if not cau_hoi:
-        st.warning("Khảo sát này chưa có tiêu chí đánh giá.")
-        return
-
-    st.caption("Với mỗi câu, chọn mức độ đồng ý: 1 = Hoàn toàn không đồng ý, 5 = Hoàn toàn đồng ý.")
-    tien_do = st.empty()
-    diem_so = {}
-    with st.container(border=True):
-        for so_thu_tu, cau in enumerate(cau_hoi, start=1):
-            diem_so[cau["id"]] = st.radio(
-                f"**{so_thu_tu}.** {cau['text']}",
-                list(DIEM_LABELS),
-                index=None,
-                format_func=lambda diem: DIEM_LABELS[diem],
-                horizontal=True,
-                key=f"diem_{ma_khao_sat}_{cau['id']}",
-            )
-        gop_y = st.text_area(
-            "Góp ý thêm (không bắt buộc)",
-            max_chars=2000,
-            placeholder=GOI_Y_THEM,
-            key=f"gop_y_{ma_khao_sat}",
-        )
-
-    tong = len(cau_hoi)
-    da_tra_loi = sum(diem is not None for diem in diem_so.values())
-    tien_do.progress(da_tra_loi / tong, text=f"Đã trả lời {da_tra_loi}/{tong} câu")
-    con_thieu = tong - da_tra_loi
-    gui = st.button("Gửi câu trả lời ẩn danh", disabled=con_thieu > 0)
-    if con_thieu:
-        st.caption(f"Còn {con_thieu} câu chưa chọn mức độ.")
-    if gui:
-        try:
-            luu_phan_hoi(ma_khao_sat, diem_so, gop_y)
-        except sqlite3.Error:
-            st.error("Chưa gửi được phản hồi do lỗi lưu dữ liệu. Vui lòng thử lại.")
-            raise
-        st.session_state[f"xong_{ma_khao_sat}"] = True
+    if st.button("🏠 Tổng quan & Khảo sát", use_container_width=True):
+        st.session_state.view = "home"
+        st.rerun()
+    if st.button("🔄 Đổi người dùng", use_container_width=True):
+        st.session_state.user = None
+        st.session_state.cur = None
+        st.session_state.view = "home"
+        st.rerun()
+    if st.button("🔐 Nhà quản lý", use_container_width=True):
+        st.session_state.view = "admin"
         st.rerun()
 
-
-def trang_tao_khao_sat():
-    st.subheader("➕ Tạo khảo sát mới")
-    with st.form("tao_khao_sat"):
-        ten = st.text_input("Tên khảo sát", max_chars=120)
-        mo_ta = st.text_area("Mô tả hoặc hướng dẫn", max_chars=1000)
-        danh_sach = st.text_area(
-            "Các tiêu chí đánh giá (mỗi tiêu chí một dòng)",
-            height=180,
-            placeholder=(
-                "Giảng viên trình bày nội dung dễ hiểu\n"
-                "Giảng viên khuyến khích sinh viên tham gia\n"
-                "Tài liệu học tập hữu ích"
-            ),
-        )
-        gui = st.form_submit_button("Tạo khảo sát")
-    if not gui:
-        return
-
-    cau_hoi = [dong.strip() for dong in danh_sach.splitlines() if dong.strip()]
-    if not ten.strip():
-        st.error("Bạn hãy nhập tên khảo sát.")
-    elif not cau_hoi:
-        st.error("Hãy nhập ít nhất một tiêu chí, mỗi tiêu chí trên một dòng.")
-    elif len(cau_hoi) > 30:
-        st.error("Một khảo sát có thể có tối đa 30 tiêu chí.")
-    elif any(len(cau) > 300 for cau in cau_hoi):
-        st.error("Mỗi tiêu chí không được dài quá 300 ký tự.")
+# ===== PHẦN 6: MÀN HÌNH NHÀ QUẢN LÝ =====
+if st.session_state.view == "admin":
+    st.markdown('<div class="gcs-card"><h2>📊 Góc Nhà quản lý</h2>', unsafe_allow_html=True)
+    if st.session_state.admin_rows is None:
+        with st.form("admin_login_form"):
+            admin_key = st.text_input("Mật khẩu quản lý (khớp với Google Apps Script):", type="password")
+            submitted = st.form_submit_button("Đăng nhập quản lý")
+            if submitted:
+                if not admin_key:
+                    st.warning("Vui lòng nhập mật khẩu quản lý.")
+                else:
+                    try:
+                        res = fetch_admin_rows(admin_key)
+                        if res.get("error"):
+                            st.error("Sai mật khẩu quản lý.")
+                        else:
+                            raw_rows = res.get("rows", [])
+                            valid = [
+                                r for r in raw_rows
+                                if len(r) > 7 and r[3] and str(r[7]).replace(".", "", 1).isdigit()
+                            ]
+                            st.session_state.admin_rows = valid
+                            st.rerun()
+                    except Exception as err:
+                        st.error(f"Không tải được dữ liệu từ Google Sheets: {err}")
     else:
-        try:
-            with ket_noi() as connection:
-                cursor = connection.execute(
-                    """
-                    INSERT INTO surveys (title, description, is_open, created_at)
-                    VALUES (?, ?, 1, ?)
-                    """,
-                    (
-                        ten.strip(),
-                        mo_ta.strip(),
-                        datetime.now().astimezone().isoformat(timespec="seconds"),
-                    ),
-                )
-                connection.executemany(
-                    "INSERT INTO questions (survey_id, text, position) VALUES (?, ?, ?)",
-                    [
-                        (cursor.lastrowid, cau, vi_tri)
-                        for vi_tri, cau in enumerate(cau_hoi)
-                    ],
-                )
-            st.success("Đã tạo khảo sát và mở nhận phản hồi.")
+        rows = st.session_state.admin_rows
+        st.write(f"Tổng số lượt làm khảo sát hợp lệ: **{len(rows)}**")
+        for s in SURVEYS:
+            matched = [float(r[7]) for r in rows if r[3] == s["id"]]
+            avg = sum(matched) / len(matched) if matched else 0.0
+            lbl, col = level(avg) if matched else ("Chưa có dữ liệu", "#94a3b8")
+            st.markdown(
+                f"""
+                <div class="bar-row">
+                    <span><b>{s['title']}</b> ({len(matched)})</span>
+                    <div class="bar-track"><div class="bar-fill" style="width:{avg*20:.1f}%;background:{col};"></div></div>
+                    <b>{avg:.2f}/5 · {lbl}</b>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+        if st.button("Đăng xuất quản lý"):
+            st.session_state.admin_rows = None
             st.rerun()
-        except sqlite3.Error:
-            st.error("Chưa tạo được khảo sát do lỗi lưu dữ liệu.")
-            raise
+    st.markdown("</div>", unsafe_allow_html=True)
+    if st.button("← Quay lại trang khảo sát"):
+        st.session_state.view = "home"
+        st.rerun()
+    st.stop()
 
-
-def trang_quan_ly_khao_sat():
-    st.subheader("🗂️ Khảo sát")
-    khao_sat = lay_khao_sat()
-    if not khao_sat:
-        st.info("Chưa có khảo sát nào. Bạn có thể tạo khảo sát ở mục tương ứng.")
-        return
-
-    for dong in khao_sat:
-        with st.container(border=True):
-            trang_thai = "🟢 Đang mở" if dong["is_open"] else "⚪ Đã đóng"
-            st.markdown(f"**{dong['title']}** · {trang_thai}")
-            if dong["description"]:
-                st.caption(dong["description"])
-            st.caption(f"Tạo lúc {dinh_dang_thoi_gian(dong['created_at'])}")
-            cot_mo, cot_xoa = st.columns(2)
-            with cot_mo:
-                nhan = "Đóng khảo sát" if dong["is_open"] else "Mở khảo sát"
-                if st.button(nhan, key=f"doi_trang_thai_{dong['id']}"):
-                    with ket_noi() as connection:
-                        connection.execute(
-                            "UPDATE surveys SET is_open = ? WHERE id = ?",
-                            (0 if dong["is_open"] else 1, dong["id"]),
-                        )
-                    st.rerun()
-            with cot_xoa:
-                if st.button("Xóa khảo sát", key=f"xoa_{dong['id']}"):
-                    st.session_state.ma_xac_nhan_xoa = dong["id"]
-            if st.session_state.get("ma_xac_nhan_xoa") == dong["id"]:
-                st.warning("Xóa khảo sát sẽ xóa cả điểm và góp ý của khảo sát.")
-                cot_dong_y, cot_huy = st.columns(2)
-                with cot_dong_y:
-                    if st.button("Xác nhận xóa", key=f"xac_nhan_xoa_{dong['id']}"):
-                        with ket_noi() as connection:
-                            connection.execute(
-                                "DELETE FROM surveys WHERE id = ?", (dong["id"],)
-                            )
-                        del st.session_state["ma_xac_nhan_xoa"]
-                        st.rerun()
-                with cot_huy:
-                    if st.button("Hủy", key=f"huy_xoa_{dong['id']}"):
-                        del st.session_state["ma_xac_nhan_xoa"]
-                        st.rerun()
-
-
-def trang_ket_qua():
-    st.subheader("📊 Kết quả khảo sát")
-    khao_sat = lay_khao_sat()
-    if not khao_sat:
-        st.info("Chưa có khảo sát để xem kết quả.")
-        return
-    theo_ma = {dong["id"]: dong for dong in khao_sat}
-    ma_khao_sat = st.selectbox(
-        "Chọn khảo sát",
-        list(theo_ma),
-        format_func=lambda ma: theo_ma[ma]["title"],
-        key="chon_ket_qua",
+# ===== PHẦN 7: ĐĂNG NHẬP NHANH SINH VIÊN =====
+if not st.session_state.user:
+    st.markdown(
+        '<div class="gcs-card"><h2>👋 Đăng nhập nhanh</h2>'
+        "<p>Chỉ nhập một lần để lưu tiến độ khảo sát trong phiên làm việc này.</p></div>",
+        unsafe_allow_html=True,
     )
-    cau_hoi, phan_hoi, diem = lay_ket_qua(ma_khao_sat)
-    st.metric("Tổng số phản hồi", len(phan_hoi))
-    if cau_hoi:
-        du_lieu_bieu_do = pd.DataFrame(
-            {
-                "Tiêu chí": [cau["text"] for cau in cau_hoi],
-                "Điểm trung bình": [
-                    round(cau["diem_trung_binh"], 2)
-                    if cau["diem_trung_binh"] is not None
-                    else 0
-                    for cau in cau_hoi
-                ],
-            }
-        )
-        st.markdown("#### Điểm trung bình theo tiêu chí (thang 1–5)")
-        st.bar_chart(
-            du_lieu_bieu_do,
-            x="Tiêu chí",
-            y="Điểm trung bình",
-            x_label="Tiêu chí",
-            y_label="Điểm trung bình",
-        )
-        st.dataframe(
-            pd.DataFrame(
-                [
-                    {
-                        "Tiêu chí": cau["text"],
-                        "Điểm trung bình": (
-                            round(cau["diem_trung_binh"], 2)
-                            if cau["diem_trung_binh"] is not None
-                            else "Chưa có"
-                        ),
-                        "Số lượt chấm": cau["so_luot"],
-                    }
-                    for cau in cau_hoi
-                ]
-            ),
-            hide_index=True,
-            use_container_width=True,
-        )
+    with st.form("student_login"):
+        nm = st.text_input("Tên hoặc biệt danh")
+        cd = st.text_input("MSSV hoặc email (không bắt buộc)")
+        yr = st.selectbox("Khóa / Năm học", ["Năm 1", "Năm 2", "Năm 3", "Năm 4", "Năm 5+"])
+        c1, c2 = st.columns(2)
+        go_named = c1.form_submit_button("Vào làm khảo sát")
+        go_anon = c2.form_submit_button("Tiếp tục ẩn danh")
+        if go_named:
+            if not nm.strip():
+                st.warning('Hãy nhập tên hoặc chọn "Tiếp tục ẩn danh".')
+            else:
+                st.session_state.user = {"name": nm.strip(), "code": cd.strip(), "year": yr}
+                st.rerun()
+        elif go_anon:
+            st.session_state.user = {"name": "bạn", "code": "anon", "year": yr}
+            st.rerun()
+    st.stop()
 
-    st.markdown("#### Góp ý")
-    gop_y = [dong for dong in phan_hoi if dong["comment"].strip()]
-    if gop_y:
-        for dong in gop_y:
-            st.markdown(f"> {dong['comment']}")
-            st.caption(f"Gửi lúc {dinh_dang_thoi_gian(dong['submitted_at'])}")
-    else:
-        st.info("Chưa có góp ý bằng văn bản.")
+# ===== PHẦN 8: TRANG CHÍNH KHẢO SÁT =====
+user = st.session_state.user
+done = st.session_state.done
+completed_count = len(done)
+pct = (completed_count / len(SURVEYS)) * 100
 
-    if phan_hoi:
-        gop_y_theo_ma = {dong["id"]: dong["comment"] for dong in phan_hoi}
-        gio_theo_ma = {dong["id"]: dong["submitted_at"] for dong in phan_hoi}
-        du_lieu_csv = pd.DataFrame(
-            [
+st.markdown(
+    f"""
+    <div class="hero">
+        <div>
+            <h1>{HERO_TITLE}</h1>
+            <p>Chào <b>{user['name']}</b>! {HERO_DESC}</p>
+            <span class="badge">Ẩn danh</span>
+            <span class="badge">Chỉ mất vài phút</span>
+            <span class="badge">Không cần mật khẩu</span>
+        </div>
+        <div class="dots">○ ○ ○ <i>●</i> ○</div>
+    </div>
+    <div class="prog-wrap"><div class="prog-fill" style="width:{pct:.0f}%"></div></div>
+    <div class="gcs-muted">Đã hoàn thành {completed_count}/{len(SURVEYS)} nhóm khảo sát</div>
+    """,
+    unsafe_allow_html=True,
+)
+
+# Form khảo sát đang mở
+if st.session_state.cur:
+    s_cur = next(x for x in SURVEYS if x["id"] == st.session_state.cur)
+    st.markdown(
+        f'<div class="gcs-card"><h2>{s_cur["icon"]} {s_cur["title"]}</h2>'
+        f'<div class="gcs-muted">1 = Hoàn toàn không đồng ý · 5 = Hoàn toàn đồng ý</div></div>',
+        unsafe_allow_html=True,
+    )
+    with st.form(f"form_{s_cur['id']}"):
+        chosen = []
+        for idx, q in enumerate(s_cur["qs"]):
+            key_q = f"{s_cur['id']}_{idx}"
+            default_val = st.session_state.ans.get(key_q, 4)
+            val = st.radio(
+                f"{idx + 1}. {q}",
+                options=[1, 2, 3, 4, 5],
+                index=[1, 2, 3, 4, 5].index(default_val),
+                horizontal=True,
+                key=f"radio_{key_q}",
+            )
+            chosen.append(val)
+        col_sub, col_close = st.columns([1, 1])
+        ok = col_sub.form_submit_button("Lưu & Xem kết quả")
+        cancel = col_close.form_submit_button("Đóng")
+        if ok:
+            for idx, val in enumerate(chosen):
+                st.session_state.ans[f"{s_cur['id']}_{idx}"] = val
+            avg_score = round(sum(chosen) / len(chosen), 2)
+            st.session_state.done[s_cur["id"]] = avg_score
+            post_to_sheet(
                 {
-                    "Thời gian gửi": gio_theo_ma[dong["response_id"]],
-                    "Tiêu chí": van_ban_csv_an_toan(dong["tieu_chi"]),
-                    "Điểm": dong["score"],
-                    "Góp ý": van_ban_csv_an_toan(
-                        gop_y_theo_ma[dong["response_id"]]
-                    ),
+                    "time": datetime.now(timezone.utc).isoformat(),
+                    "name": user["name"],
+                    "year": user["year"],
+                    "survey": s_cur["id"],
+                    "answers": chosen,
+                    "score": avg_score,
                 }
-                for dong in diem
-            ]
-        ).to_csv(index=False).encode("utf-8-sig")
-        st.download_button(
-            "⬇️ Tải kết quả CSV",
-            data=du_lieu_csv,
-            file_name=f"khao_sat_{ma_khao_sat}.csv",
-            mime="text/csv",
-        )
-
-
-def trang_quan_ly():
-    st.title("🧑‍🏫 Bảng quản lý")
-    with st.sidebar:
-        if st.button("Đăng xuất"):
-            st.session_state.da_dang_nhap = False
+            )
+            st.session_state.cur = None
             st.rerun()
-    muc = st.radio(
-        "Chức năng",
-        ["Tổng quan", "Tạo khảo sát", "Quản lý khảo sát", "Xem kết quả"],
-        label_visibility="collapsed",
-    )
-    if muc == "Tổng quan":
-        khao_sat = lay_khao_sat()
-        with ket_noi() as connection:
-            tong_phan_hoi = connection.execute(
-                "SELECT COUNT(*) FROM responses"
-            ).fetchone()[0]
-        cot_mo, cot_phan_hoi = st.columns(2)
-        cot_mo.metric("Khảo sát đang mở", sum(dong["is_open"] for dong in khao_sat))
-        cot_phan_hoi.metric("Tổng phản hồi", tong_phan_hoi)
-        st.write(
-            "Tạo khảo sát, chia sẻ địa chỉ ứng dụng cho sinh viên, rồi xem kết quả "
-            "trong mục **Xem kết quả**."
+        elif cancel:
+            st.session_state.cur = None
+            st.rerun()
+
+# Lưới 4 thẻ khảo sát
+st.markdown("### Các nhóm tiêu chí khảo sát")
+cols = st.columns(4)
+for idx, s in enumerate(SURVEYS):
+    with cols[idx % 4]:
+        score_txt = f"<div class='gcs-muted'>Điểm: <b>{done[s['id']]}/5</b></div>" if s["id"] in done else "<div class='gcs-muted'>&nbsp;</div>"
+        st.markdown(
+            f"""
+            <div class="gcs-card">
+                <div style="font-size:1.8rem;">{s['icon']}</div>
+                <h3>{s['title']}</h3>
+                <div class="gcs-muted">{s['desc']}</div>
+                {score_txt}
+            </div>
+            """,
+            unsafe_allow_html=True,
         )
-        st.caption(
-            "Sinh viên không cần đăng nhập. Ứng dụng không lưu tên, email hoặc địa chỉ IP."
-        )
-    elif muc == "Tạo khảo sát":
-        trang_tao_khao_sat()
-    elif muc == "Quản lý khảo sát":
-        trang_quan_ly_khao_sat()
-    else:
-        trang_ket_qua()
+        btn_label = "Làm lại" if s["id"] in done else "Bắt đầu"
+        if st.button(btn_label, key=f"open_{s['id']}", use_container_width=True):
+            st.session_state.cur = s["id"]
+            st.rerun()
 
-
-def main():
-    st.set_page_config(
-        page_title=f"{TEN_UNG_DUNG} | {TIEU_DE_TRANG}",
-        page_icon="🌿",
-        layout="wide",
-        initial_sidebar_state="expanded",
+# Kết quả & Giải pháp
+st.markdown("### Kết quả & Gợi ý giải pháp")
+if not done:
+    st.markdown(
+        '<div class="gcs-card"><p>Hoàn thành ít nhất 1 nhóm khảo sát để xem biểu đồ điểm và gợi ý giải pháp.</p></div>',
+        unsafe_allow_html=True,
     )
-    st.markdown(GIAO_DIEN_CSS, unsafe_allow_html=True)
-    khoi_tao_du_lieu()
-    st.sidebar.title(TEN_UNG_DUNG)
-    vai_tro = st.sidebar.radio("Bạn là", ["Sinh viên", "Nhà quản lý"])
-    if vai_tro == "Sinh viên":
-        trang_sinh_vien()
-    elif st.session_state.get("da_dang_nhap"):
-        trang_quan_ly()
-    else:
-        man_hinh_dang_nhap()
-
-
-if __name__ == "__main__":
-    main()
+else:
+    lowest_id = sorted(done.keys(), key=lambda k: done[k])[0]
+    lowest_survey = next(s for s in SURVEYS if s["id"] == lowest_id)
+    bars_html = []
+    for s in SURVEYS:
+        if s["id"] in done:
+            v = done[s["id"]]
+            lbl, col = level(v)
+            bars_html.append(
+                f'<div class="bar-row"><span>{s["title"]}</span>'
+                f'<div class="bar-track"><div class="bar-fill" style="width:{v*20:.0f}%;background:{col};"></div></div>'
+                f'<b>{v}/5 · {lbl}</b></div>'
+            )
+    tips_li = "".join(f"<li>{t}</li>" for t in lowest_survey["tips"])
+    c_left, c_right = st.columns([1, 1.4])
+    with c_left:
+        st.markdown(f'<div class="gcs-card">{build_radar_svg(done)}</div>', unsafe_allow_html=True)
+    with c_right:
+        st.markdown(
+            f'<div class="gcs-card">{"".join(bars_html)}'
+            f'<div class="tips-box"><b>Gợi ý cải thiện cho "{lowest_survey["title"]}"</b><ul>{tips_li}</ul></div></div>',
+            unsafe_allow_html=True,
+        )
+    st.download_button(
+        label="📥 Tải lộ trình cải thiện (.md)",
+        data=build_markdown_report(done),
+        file_name="lo_trinh_cai_thien.md",
+        mime="text/markdown",
+    )
