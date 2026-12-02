@@ -13,7 +13,7 @@ HERO_DESC = "Chọn một nhóm tiêu chí bên dưới để đánh giá chất
 SHEET_URL = "https://script.google.com/macros/s/AKfycbwbZF_WRJ_dRaRpAKyoCaGukqvxynzsK13xvJBpMNot1CAtkMFQjxKWyidQS-9JOa1bXg/exec"
 
 # Mật khẩu chung cho TẤT CẢ nhà quản lý (đổi chuỗi bên dưới trước khi lưu)
-ADMIN_SHARED_PASSWORD = "HUST_QuanLy@2026"
+ADMIN_SHARED_PASSWORD = "HUST_70nam"
 
 BG, BLUE, ACCENT, INK = "#F6EFE4", "#DCEFF6", "#F47C5A", "#1F354D"
 
