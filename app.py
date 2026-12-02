@@ -7,13 +7,17 @@ import streamlit as st
 
 # ===== PHẦN 1: GIAO DIỆN & CẤU HÌNH =====
 APP_NAME = "Khảo sát chất lượng giảng dạy"
+APP_URL = "https://khao-sat-chat-luong-giang-day-tamdo.streamlit.app"
 HERO_TITLE = "Khảo sát chất lượng<br>giảng dạy"
 HERO_DESC = "Chọn một nhóm tiêu chí bên dưới để đánh giá chất lượng giảng dạy và nhận gợi ý cải thiện học tập phù hợp."
 SHEET_URL = "https://script.google.com/macros/s/AKfycbwbZF_WRJ_dRaRpAKyoCaGukqvxynzsK13xvJBpMNot1CAtkMFQjxKWyidQS-9JOa1bXg/exec"
 
+# Mật khẩu chung cho TẤT CẢ nhà quản lý (đổi chuỗi bên dưới trước khi lưu)
+ADMIN_SHARED_PASSWORD = "HUST_QuanLy@2026"
+
 BG, BLUE, ACCENT, INK = "#F6EFE4", "#DCEFF6", "#F47C5A", "#1F354D"
 
-# ===== PHẦN 2: NỘI DUNG 4 NHÓM KHẢO SÁT (bạn có thể sửa câu hỏi/gợi ý tại đây) =====
+# ===== PHẦN 2: NỘI DUNG 4 NHÓM KHẢO SÁT =====
 SURVEYS = [
     {
         "id": "A",
@@ -203,6 +207,13 @@ st.markdown(
         padding: 12px 18px;
         margin-top: 14px;
     }}
+    .qr-box {{
+        text-align: center;
+        padding: 14px;
+        border-radius: 14px;
+        background: #fbf7f0;
+        border: 1px dashed #d6c7b2;
+    }}
     div.stButton > button {{
         border-radius: 999px !important;
         background-color: {ACCENT} !important;
@@ -230,8 +241,50 @@ if "cur" not in st.session_state:
     st.session_state.cur = None
 if "view" not in st.session_state:
     st.session_state.view = "home"
+if "admin_authed" not in st.session_state:
+    st.session_state.admin_authed = False
 if "admin_rows" not in st.session_state:
     st.session_state.admin_rows = None
+
+
+def get_shared_admin_password() -> str:
+    try:
+        if "ADMIN_SHARED_PASSWORD" in st.secrets and st.secrets["ADMIN_SHARED_PASSWORD"]:
+            return str(st.secrets["ADMIN_SHARED_PASSWORD"])
+    except Exception:
+        pass
+    return ADMIN_SHARED_PASSWORD
+
+
+def get_qr_image_url(target_url: str, size: int = 240) -> str:
+    encoded = urllib.parse.quote(target_url, safe="")
+    return f"https://api.qrserver.com/v1/create-qr-code/?size={size}x{size}&margin=10&data={encoded}"
+
+
+def render_qr_card(target_url: str, title: str = "📱 Mã QR truy cập khảo sát"):
+    qr_url = get_qr_image_url(target_url, size=240)
+    st.markdown(f'<div class="gcs-card"><h3>{title}</h3>', unsafe_allow_html=True)
+    c_qr, c_info = st.columns([1, 1.6])
+    with c_qr:
+        st.markdown('<div class="qr-box">', unsafe_allow_html=True)
+        st.image(qr_url, width=190, caption="Quét để mở trang web")
+        st.markdown("</div>", unsafe_allow_html=True)
+    with c_info:
+        st.write("Sinh viên có thể quét mã QR bằng camera điện thoại để mở nhanh trang khảo sát:")
+        st.code(target_url, language=None)
+        try:
+            with urllib.request.urlopen(get_qr_image_url(target_url, size=400), timeout=6) as resp:
+                png_bytes = resp.read()
+            st.download_button(
+                label="⬇️ Tải ảnh mã QR (.png)",
+                data=png_bytes,
+                file_name="qr_khao_sat_chat_luong_giang_day.png",
+                mime="image/png",
+                key=f"dl_qr_{title}",
+            )
+        except Exception:
+            st.caption("Chuột phải vào ảnh QR bên trái và chọn 'Lưu hình ảnh thành...' để tải về.")
+    st.markdown("</div>", unsafe_allow_html=True)
 
 
 def level(v: float):
@@ -332,33 +385,39 @@ with st.sidebar:
         st.session_state.view = "admin"
         st.rerun()
 
-# ===== PHẦN 6: MÀN HÌNH NHÀ QUẢN LÝ =====
+# ===== PHẦN 6: MÀN HÌNH NHÀ QUẢN LÝ (MẬT KHẨU CHUNG CỐ ĐỊNH) =====
 if st.session_state.view == "admin":
     st.markdown('<div class="gcs-card"><h2>📊 Góc Nhà quản lý</h2>', unsafe_allow_html=True)
-    if st.session_state.admin_rows is None:
-        with st.form("admin_login_form"):
-            admin_key = st.text_input("Mật khẩu quản lý (khớp với Google Apps Script):", type="password")
-            submitted = st.form_submit_button("Đăng nhập quản lý")
+    shared_pwd = get_shared_admin_password()
+
+    if not st.session_state.admin_authed:
+        st.caption("Sử dụng mật khẩu chung cố định dành cho nhóm nhà quản lý.")
+        with st.form("admin_shared_login_form"):
+            entered_pwd = st.text_input("Mật khẩu chung nhà quản lý", type="password")
+            submitted = st.form_submit_button("Đăng nhập")
             if submitted:
-                if not admin_key:
-                    st.warning("Vui lòng nhập mật khẩu quản lý.")
+                if entered_pwd == shared_pwd:
+                    st.session_state.admin_authed = True
+                    if SHEET_URL:
+                        try:
+                            res = fetch_admin_rows(entered_pwd)
+                            if not res.get("error"):
+                                raw_rows = res.get("rows", [])
+                                st.session_state.admin_rows = [
+                                    r for r in raw_rows
+                                    if len(r) > 7 and r[3] and str(r[7]).replace(".", "", 1).isdigit()
+                                ]
+                            else:
+                                st.session_state.admin_rows = []
+                        except Exception:
+                            st.session_state.admin_rows = []
+                    else:
+                        st.session_state.admin_rows = []
+                    st.rerun()
                 else:
-                    try:
-                        res = fetch_admin_rows(admin_key)
-                        if res.get("error"):
-                            st.error("Sai mật khẩu quản lý.")
-                        else:
-                            raw_rows = res.get("rows", [])
-                            valid = [
-                                r for r in raw_rows
-                                if len(r) > 7 and r[3] and str(r[7]).replace(".", "", 1).isdigit()
-                            ]
-                            st.session_state.admin_rows = valid
-                            st.rerun()
-                    except Exception as err:
-                        st.error(f"Không tải được dữ liệu từ Google Sheets: {err}")
+                    st.error("Mật khẩu chung chưa đúng. Vui lòng thử lại.")
     else:
-        rows = st.session_state.admin_rows
+        rows = st.session_state.admin_rows or []
         st.write(f"Tổng số lượt làm khảo sát hợp lệ: **{len(rows)}**")
         for s in SURVEYS:
             matched = [float(r[7]) for r in rows if r[3] == s["id"]]
@@ -375,9 +434,13 @@ if st.session_state.view == "admin":
                 unsafe_allow_html=True,
             )
         if st.button("Đăng xuất quản lý"):
+            st.session_state.admin_authed = False
             st.session_state.admin_rows = None
             st.rerun()
     st.markdown("</div>", unsafe_allow_html=True)
+
+    render_qr_card(APP_URL, title="📱 Mã QR chia sẻ cho sinh viên")
+
     if st.button("← Quay lại trang khảo sát"):
         st.session_state.view = "home"
         st.rerun()
@@ -406,6 +469,7 @@ if not st.session_state.user:
         elif go_anon:
             st.session_state.user = {"name": "bạn", "code": "anon", "year": yr}
             st.rerun()
+    render_qr_card(APP_URL, title="📱 Mã QR truy cập nhanh")
     st.stop()
 
 # ===== PHẦN 8: TRANG CHÍNH KHẢO SÁT =====
@@ -432,7 +496,6 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-# Form khảo sát đang mở
 if st.session_state.cur:
     s_cur = next(x for x in SURVEYS if x["id"] == st.session_state.cur)
     st.markdown(
@@ -477,61 +540,6 @@ if st.session_state.cur:
             st.session_state.cur = None
             st.rerun()
 
-# Lưới 4 thẻ khảo sát
 st.markdown("### Các nhóm tiêu chí khảo sát")
 cols = st.columns(4)
-for idx, s in enumerate(SURVEYS):
-    with cols[idx % 4]:
-        score_txt = f"<div class='gcs-muted'>Điểm: <b>{done[s['id']]}/5</b></div>" if s["id"] in done else "<div class='gcs-muted'>&nbsp;</div>"
-        st.markdown(
-            f"""
-            <div class="gcs-card">
-                <div style="font-size:1.8rem;">{s['icon']}</div>
-                <h3>{s['title']}</h3>
-                <div class="gcs-muted">{s['desc']}</div>
-                {score_txt}
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-        btn_label = "Làm lại" if s["id"] in done else "Bắt đầu"
-        if st.button(btn_label, key=f"open_{s['id']}", use_container_width=True):
-            st.session_state.cur = s["id"]
-            st.rerun()
-
-# Kết quả & Giải pháp
-st.markdown("### Kết quả & Gợi ý giải pháp")
-if not done:
-    st.markdown(
-        '<div class="gcs-card"><p>Hoàn thành ít nhất 1 nhóm khảo sát để xem biểu đồ điểm và gợi ý giải pháp.</p></div>',
-        unsafe_allow_html=True,
-    )
-else:
-    lowest_id = sorted(done.keys(), key=lambda k: done[k])[0]
-    lowest_survey = next(s for s in SURVEYS if s["id"] == lowest_id)
-    bars_html = []
-    for s in SURVEYS:
-        if s["id"] in done:
-            v = done[s["id"]]
-            lbl, col = level(v)
-            bars_html.append(
-                f'<div class="bar-row"><span>{s["title"]}</span>'
-                f'<div class="bar-track"><div class="bar-fill" style="width:{v*20:.0f}%;background:{col};"></div></div>'
-                f'<b>{v}/5 · {lbl}</b></div>'
-            )
-    tips_li = "".join(f"<li>{t}</li>" for t in lowest_survey["tips"])
-    c_left, c_right = st.columns([1, 1.4])
-    with c_left:
-        st.markdown(f'<div class="gcs-card">{build_radar_svg(done)}</div>', unsafe_allow_html=True)
-    with c_right:
-        st.markdown(
-            f'<div class="gcs-card">{"".join(bars_html)}'
-            f'<div class="tips-box"><b>Gợi ý cải thiện cho "{lowest_survey["title"]}"</b><ul>{tips_li}</ul></div></div>',
-            unsafe_allow_html=True,
-        )
-    st.download_button(
-        label="📥 Tải lộ trình cải thiện (.md)",
-        data=build_markdown_report(done),
-        file_name="lo_trinh_cai_thien.md",
-        mime="text/markdown",
-    )
+for
