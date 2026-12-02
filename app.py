@@ -15,13 +15,13 @@ import streamlit as st
 DATABASE_PATH = os.environ.get("SURVEY_DATABASE_PATH", "surveys.db")
 
 # ===== CHỮ HIỂN THỊ TRÊN TRANG SINH VIÊN: chỉ sửa chữ nằm giữa hai dấu " " =====
-TEN_UNG_DUNG = "Góc chia sẻ"
-TIEU_DE_TRANG = "Áp lực học tập của sinh viên"
+TEN_UNG_DUNG = "Khảo sát chất lượng giảng dạy"
+TIEU_DE_TRANG = "Khảo sát chất lượng giảng dạy"
 LOI_CHAO = (
-    "Chào bạn! Mình đang tìm hiểu việc học đang đè nặng lên sinh viên đến mức nào. "
+    "Chào bạn! Mình đang tìm hiểu mức độ hài lòng về chất lượng giảng dạy ở đại học. "
     "Câu trả lời thật lòng của bạn rất có giá trị."
 )
-GOI_Y_THEM = "Điều gì khiến bạn áp lực nhất, hoặc điều gì giúp bạn nhẹ nhõm hơn?"
+GOI_Y_THEM = "Bạn có góp ý gì thêm để cải thiện chất lượng giảng dạy và học tập không?"
 # ================================================================================
 
 DIEM_LABELS = {
