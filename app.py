@@ -2,7 +2,7 @@ import json
 import math
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 import streamlit as st
 
 # ===== PHẦN 1: GIAO DIỆN & CẤU HÌNH =====
@@ -10,12 +10,13 @@ APP_NAME = "Khảo sát chất lượng giảng dạy"
 APP_URL = "https://khao-sat-chat-luong-giang-day-tamdo.streamlit.app"
 HERO_TITLE = "Khảo sát chất lượng<br>giảng dạy"
 HERO_DESC = "Chọn một nhóm tiêu chí bên dưới để đánh giá chất lượng giảng dạy và nhận gợi ý cải thiện học tập phù hợp."
-SHEET_URL = "https://script.google.com/macros/s/AKfycbw8Yc-V9fVuvt-QJSbu7OPNcWTs1q_xopZoj8t1suqXVnfEWtDZi9KWaIE8sp5jwfI/exec"
 
-# Mật khẩu chung cho TẤT CẢ nhà quản lý (đổi chuỗi bên dưới trước khi lưu)
-ADMIN_SHARED_PASSWORD = "HNBK2026"
+# Ưu tiên lấy từ st.secrets nếu đã cấu hình, nếu chưa thì dùng giá trị mặc định bên dưới
+DEFAULT_SHEET_URL = "https://script.google.com/macros/s/AKfycbw8Yc-V9fVuvt-QJSbu7OPNcWTs1q_xopZoj8t1suqXVnfEWtDZi9KWaIE8sp5jwfI/exec"
+DEFAULT_ADMIN_PASSWORD = "HNBK2026T"
 
 BG, BLUE, ACCENT, INK = "#F6EFE4", "#DCEFF6", "#F47C5A", "#1F354D"
+VN_TZ = timezone(timedelta(hours=7))
 
 # ===== PHẦN 2: NỘI DUNG 4 NHÓM KHẢO SÁT =====
 SURVEYS = [
@@ -109,49 +110,45 @@ st.markdown(
     }}
     .hero {{
         display: flex;
+        flex-wrap: wrap;
         justify-content: space-between;
         align-items: center;
-        gap: 20px;
-        padding: 28px 32px;
+        gap: 16px;
+        padding: 26px 30px;
         border-radius: 24px;
         border: 1px solid #cde4ec;
         background: linear-gradient(120deg, {BLUE}, #f3ece0);
-        margin-bottom: 14px;
+        margin-bottom: 16px;
     }}
     .hero h1 {{
         margin: 0 0 10px 0;
-        font-size: 2.1rem;
+        font-size: 2rem;
         font-weight: 800;
         line-height: 1.2;
         color: {INK};
     }}
     .hero p {{
-        margin: 0 0 14px 0;
+        margin: 0 0 12px 0;
         line-height: 1.55;
         color: {INK};
     }}
     .badge {{
         display: inline-block;
         margin: 0 8px 6px 0;
-        padding: 7px 14px;
+        padding: 6px 14px;
         border-radius: 999px;
         background: #ffffff;
         font-weight: 600;
-        font-size: 0.88rem;
+        font-size: 0.86rem;
         color: {INK};
     }}
-    .dots {{
+    .status-pill {{
         background: #ffffff;
-        border: 2px solid #334155;
-        border-radius: 14px;
-        padding: 16px 20px;
-        letter-spacing: 4px;
-        font-size: 1.3rem;
-        white-space: nowrap;
-    }}
-    .dots i {{
-        color: {ACCENT};
-        font-style: normal;
+        border: 1px solid #cde4ec;
+        border-radius: 16px;
+        padding: 14px 18px;
+        text-align: center;
+        min-width: 150px;
     }}
     .prog-wrap {{
         height: 10px;
@@ -164,17 +161,18 @@ st.markdown(
         height: 100%;
         background: {ACCENT};
         border-radius: 9px;
+        transition: width 0.3s ease;
     }}
     .gcs-card {{
         background: #ffffff;
         border: 1px solid #eadfcf;
         border-radius: 18px;
         padding: 20px 22px;
-        margin-bottom: 12px;
+        margin-bottom: 14px;
         box-shadow: 0 2px 10px rgba(80, 60, 30, 0.05);
     }}
     .gcs-card h3 {{
-        margin: 6px 0 4px 0;
+        margin: 4px 0 6px 0;
         font-size: 1.15rem;
         font-weight: 800;
         color: {INK};
@@ -185,10 +183,16 @@ st.markdown(
     }}
     .bar-row {{
         display: grid;
-        grid-template-columns: 170px 1fr 130px;
-        gap: 10px;
+        grid-template-columns: minmax(150px, 210px) 1fr minmax(145px, 185px);
+        gap: 12px;
         align-items: center;
-        margin: 10px 0;
+        margin: 12px 0;
+    }}
+    @media (max-width: 640px) {{
+        .bar-row {{
+            grid-template-columns: 1fr;
+            gap: 4px;
+        }}
     }}
     .bar-track {{
         height: 12px;
@@ -206,13 +210,6 @@ st.markdown(
         border-radius: 10px;
         padding: 12px 18px;
         margin-top: 14px;
-    }}
-    .qr-box {{
-        text-align: center;
-        padding: 14px;
-        border-radius: 14px;
-        background: #fbf7f0;
-        border: 1px dashed #d6c7b2;
     }}
     div.stButton > button {{
         border-radius: 999px !important;
@@ -243,17 +240,24 @@ if "view" not in st.session_state:
     st.session_state.view = "home"
 if "admin_authed" not in st.session_state:
     st.session_state.admin_authed = False
-if "admin_rows" not in st.session_state:
-    st.session_state.admin_rows = None
+
+
+def get_sheet_url() -> str:
+    try:
+        if "SHEET_URL" in st.secrets and st.secrets["SHEET_URL"]:
+            return str(st.secrets["SHEET_URL"]).strip()
+    except Exception:
+        pass
+    return DEFAULT_SHEET_URL
 
 
 def get_shared_admin_password() -> str:
     try:
         if "ADMIN_SHARED_PASSWORD" in st.secrets and st.secrets["ADMIN_SHARED_PASSWORD"]:
-            return str(st.secrets["ADMIN_SHARED_PASSWORD"])
+            return str(st.secrets["ADMIN_SHARED_PASSWORD"]).strip()
     except Exception:
         pass
-    return ADMIN_SHARED_PASSWORD
+    return DEFAULT_ADMIN_PASSWORD
 
 
 def get_qr_image_url(target_url: str, size: int = 240) -> str:
@@ -263,28 +267,26 @@ def get_qr_image_url(target_url: str, size: int = 240) -> str:
 
 def render_qr_card(target_url: str, title: str = "📱 Mã QR truy cập khảo sát"):
     qr_url = get_qr_image_url(target_url, size=240)
-    st.markdown(f'<div class="gcs-card"><h3>{title}</h3>', unsafe_allow_html=True)
-    c_qr, c_info = st.columns([1, 1.6])
-    with c_qr:
-        st.markdown('<div class="qr-box">', unsafe_allow_html=True)
-        st.image(qr_url, width=190, caption="Quét để mở trang web")
-        st.markdown("</div>", unsafe_allow_html=True)
-    with c_info:
-        st.write("Sinh viên có thể quét mã QR bằng camera điện thoại để mở nhanh trang khảo sát:")
-        st.code(target_url, language=None)
-        try:
-            with urllib.request.urlopen(get_qr_image_url(target_url, size=400), timeout=6) as resp:
-                png_bytes = resp.read()
-            st.download_button(
-                label="⬇️ Tải ảnh mã QR (.png)",
-                data=png_bytes,
-                file_name="qr_khao_sat_chat_luong_giang_day.png",
-                mime="image/png",
-                key=f"dl_qr_{title}",
-            )
-        except Exception:
-            st.caption("Chuột phải vào ảnh QR bên trái và chọn 'Lưu hình ảnh thành...' để tải về.")
-    st.markdown("</div>", unsafe_allow_html=True)
+    with st.container(border=True):
+        st.markdown(f"### {title}")
+        c_qr, c_info = st.columns([1, 1.8])
+        with c_qr:
+            st.image(qr_url, width=190, caption="Quét để mở trang web")
+        with c_info:
+            st.write("Sinh viên có thể quét mã QR bằng camera điện thoại để mở nhanh trang khảo sát:")
+            st.code(target_url, language=None)
+            try:
+                with urllib.request.urlopen(get_qr_image_url(target_url, size=400), timeout=6) as resp:
+                    png_bytes = resp.read()
+                st.download_button(
+                    label="⬇️ Tải ảnh mã QR (.png)",
+                    data=png_bytes,
+                    file_name="qr_khao_sat_chat_luong_giang_day.png",
+                    mime="image/png",
+                    key=f"dl_qr_{title}",
+                )
+            except Exception:
+                st.caption("Chuột phải vào ảnh QR bên trái và chọn 'Lưu hình ảnh thành...' để tải về.")
 
 
 def level(v: float):
@@ -295,27 +297,72 @@ def level(v: float):
     return "Cần cải thiện", "#e5684a"
 
 
-def post_to_sheet(payload: dict):
-    if not SHEET_URL:
-        return
+def post_to_sheet(payload: dict) -> tuple[bool, str]:
+    sheet_url = get_sheet_url()
+    if not sheet_url:
+        return False, "Chưa cấu hình đường dẫn Google Sheets."
     try:
         data = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(
-            SHEET_URL,
+            sheet_url,
             data=data,
             headers={"Content-Type": "text/plain;charset=utf-8"},
             method="POST",
         )
-        urllib.request.urlopen(req, timeout=6)
-    except Exception:
-        pass
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            body = resp.read().decode("utf-8", errors="ignore")
+            return True, body
+    except Exception as e:
+        return False, str(e)
 
 
-def fetch_admin_rows(key: str):
-    url = f"{SHEET_URL}?key={urllib.parse.quote(key)}"
-    req = urllib.request.Request(url, method="GET")
-    with urllib.request.urlopen(req, timeout=8) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+def fetch_admin_rows(key: str) -> tuple[list, str]:
+    """Đọc dữ liệu từ Apps Script, hỗ trợ cả dạng có ?key= và dạng trả về mảng trực tiếp."""
+    sheet_url = get_sheet_url()
+    if not sheet_url:
+        return [], "Chưa cấu hình SHEET_URL."
+    url = f"{sheet_url}?key={urllib.parse.quote(key)}"
+    try:
+        req = urllib.request.Request(url, method="GET")
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            raw_text = resp.read().decode("utf-8")
+            res = json.loads(raw_text)
+
+        # Trường hợp 1: Apps Script trả về dict {"rows": [...]} hoặc {"error": "..."}
+        if isinstance(res, dict):
+            if res.get("error"):
+                return [], f"Apps Script báo lỗi: {res.get('error')} (Kiểm tra lại SECRET_KEY trong Apps Script có khớp với '{key}' không)"
+            rows = res.get("rows", [])
+        # Trường hợp 2: Apps Script trả về trực tiếp list các dòng [[...], [...]]
+        elif isinstance(res, list):
+            rows = res[1:] if len(res) > 1 and str(res[0][0]).lower().startswith(("thoi", "time", "ngay")) else res
+        else:
+            return [], f"Định dạng phản hồi không nhận diện được: {type(res)}"
+
+        valid_rows = []
+        for r in rows:
+            if not isinstance(r, list) or len(r) < 4:
+                continue
+            # Tự động tìm cột mã nhóm (A/B/C/D) và cột điểm trung bình (số thực từ 1.0 đến 5.0)
+            sid = None
+            avg_val = None
+            for cell in r:
+                s_cell = str(cell).strip()
+                if s_cell in {"A", "B", "C", "D"} and sid is None:
+                    sid = s_cell
+                else:
+                    try:
+                        num = float(s_cell.replace(",", "."))
+                        if 1.0 <= num <= 5.0:
+                            avg_val = num
+                    except ValueError:
+                        pass
+            if sid and avg_val is not None:
+                valid_rows.append({"sid": sid, "avg": avg_val, "raw": r})
+
+        return valid_rows, ""
+    except Exception as e:
+        return [], f"Lỗi kết nối Google Sheets: {e}"
 
 
 def build_radar_svg(done_map: dict) -> str:
@@ -368,7 +415,9 @@ def build_markdown_report(done_map: dict) -> str:
 with st.sidebar:
     st.markdown(f"## {APP_NAME}")
     u = st.session_state.user
-    if u:
+    if st.session_state.view == "admin" and st.session_state.admin_authed:
+        st.caption("🔐 Đang xem: Nhà quản lý")
+    elif u:
         st.caption(f"👤 {u['name']} · {u['year']}")
     else:
         st.caption("Chưa đăng nhập")
@@ -376,18 +425,24 @@ with st.sidebar:
     if st.button("🏠 Tổng quan & Khảo sát", use_container_width=True):
         st.session_state.view = "home"
         st.rerun()
-    if st.button("🔄 Đổi người dùng", use_container_width=True):
-        st.session_state.user = None
-        st.session_state.cur = None
-        st.session_state.view = "home"
-        st.rerun()
+
+    if u is not None:
+        if st.button("🔄 Đổi người dùng", use_container_width=True):
+            st.session_state.user = None
+            st.session_state.cur = None
+            st.session_state.done = {}
+            st.session_state.ans = {}
+            st.session_state.view = "home"
+            st.rerun()
+
     if st.button("🔐 Nhà quản lý", use_container_width=True):
         st.session_state.view = "admin"
         st.rerun()
 
-# ===== PHẦN 6: MÀN HÌNH NHÀ QUẢN LÝ (MẬT KHẨU CHUNG CỐ ĐỊNH) =====
+
+# ===== PHẦN 6: MÀN HÌNH NHÀ QUẢN LÝ =====
 if st.session_state.view == "admin":
-    st.markdown('<div class="gcs-card"><h2>📊 Góc Nhà quản lý</h2>', unsafe_allow_html=True)
+    st.markdown('<div class="gcs-card"><h2>📊 Góc Nhà quản lý</h2></div>', unsafe_allow_html=True)
     shared_pwd = get_shared_admin_password()
 
     if not st.session_state.admin_authed:
@@ -398,203 +453,223 @@ if st.session_state.view == "admin":
             if submitted:
                 if entered_pwd == shared_pwd:
                     st.session_state.admin_authed = True
-                    if SHEET_URL:
-                        try:
-                            res = fetch_admin_rows(entered_pwd)
-                            if not res.get("error"):
-                                raw_rows = res.get("rows", [])
-                                st.session_state.admin_rows = [
-                                    r for r in raw_rows
-                                    if len(r) > 7 and r[3] and str(r[7]).replace(".", "", 1).isdigit()
-                                ]
-                            else:
-                                st.session_state.admin_rows = []
-                        except Exception:
-                            st.session_state.admin_rows = []
-                    else:
-                        st.session_state.admin_rows = []
                     st.rerun()
                 else:
                     st.error("Mật khẩu chung chưa đúng. Vui lòng thử lại.")
     else:
-        rows = st.session_state.admin_rows or []
-        st.write(f"Tổng số lượt làm khảo sát hợp lệ: **{len(rows)}**")
-        for s in SURVEYS:
-            matched = [float(r[7]) for r in rows if r[3] == s["id"]]
-            avg = sum(matched) / len(matched) if matched else 0.0
-            lbl, col = level(avg) if matched else ("Chưa có dữ liệu", "#94a3b8")
-            st.markdown(
-                f"""
-                <div class="bar-row">
-                    <span><b>{s['title']}</b> ({len(matched)})</span>
-                    <div class="bar-track"><div class="bar-fill" style="width:{avg*20:.1f}%;background:{col};"></div></div>
-                    <b>{avg:.2f}/5 · {lbl}</b>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
+        col_top1, col_top2 = st.columns([3, 1])
+        with col_top2:
+            if st.button("🔄 Làm mới dữ liệu", use_container_width=True):
+                st.rerun()
+
+        # Luôn đọc trực tiếp từ Google Sheets (không cache) để nhảy số ngay lập tức
+        rows, err_msg = fetch_admin_rows(shared_pwd)
+
+        if err_msg:
+            st.error(err_msg)
+        elif len(rows) == 0:
+            st.info("Hiện chưa ghi nhận lượt đánh giá hợp lệ nào trên Google Sheets. Hãy thử làm 1 nhóm khảo sát rồi bấm 'Làm mới dữ liệu'.")
+
+        with col_top1:
+            st.write(f"Tổng số lượt đánh giá nhóm hợp lệ: **{len(rows)}**")
+
+        with st.container(border=True):
+            for s in SURVEYS:
+                matched = [r["avg"] for r in rows if r["sid"] == s["id"]]
+                avg = sum(matched) / len(matched) if matched else 0.0
+                lbl, col = level(avg) if matched else ("Chưa có dữ liệu", "#94a3b8")
+                st.markdown(
+                    f"""
+                    <div class="bar-row">
+                        <span><b>{s['title']}</b> ({len(matched)})</span>
+                        <div class="bar-track"><div class="bar-fill" style="width:{avg*20:.1f}%;background:{col};"></div></div>
+                        <b>{avg:.2f}/5 · {lbl}</b>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+
         if st.button("Đăng xuất quản lý"):
             st.session_state.admin_authed = False
-            st.session_state.admin_rows = None
             st.rerun()
-    st.markdown("</div>", unsafe_allow_html=True)
 
-    render_qr_card(APP_URL, title="📱 Mã QR chia sẻ cho sinh viên")
 
-    if st.button("← Quay lại trang khảo sát"):
-        st.session_state.view = "home"
-        st.rerun()
-    st.stop()
+# ===== PHẦN 7: MÀN HÌNH SINH VIÊN (ĐĂNG NHẬP & LÀM KHẢO SÁT) =====
+else:
+    done_count = len(st.session_state.done)
+    total_surveys = len(SURVEYS)
+    pct = int(done_count / total_surveys * 100)
 
-# ===== PHẦN 7: ĐĂNG NHẬP NHANH SINH VIÊN =====
-if not st.session_state.user:
+    # Banner đầu trang (đã bỏ khung 5 chấm gây khó hiểu, thay bằng huy hiệu tiến độ rõ ràng)
     st.markdown(
-        '<div class="gcs-card"><h2>👋 Đăng nhập nhanh</h2>'
-        "<p>Chỉ nhập một lần để lưu tiến độ khảo sát trong phiên làm việc này.</p></div>",
-        unsafe_allow_html=True,
-    )
-    with st.form("student_login"):
-        nm = st.text_input("Tên hoặc biệt danh")
-        cd = st.text_input("MSSV hoặc email (không bắt buộc)")
-        yr = st.selectbox("Khóa / Năm học", ["Năm 1", "Năm 2", "Năm 3", "Năm 4", "Năm 5+"])
-        c1, c2 = st.columns(2)
-        go_named = c1.form_submit_button("Vào làm khảo sát")
-        go_anon = c2.form_submit_button("Tiếp tục ẩn danh")
-        if go_named:
-            if not nm.strip():
-                st.warning('Hãy nhập tên hoặc chọn "Tiếp tục ẩn danh".')
-            else:
-                st.session_state.user = {"name": nm.strip(), "code": cd.strip(), "year": yr}
-                st.rerun()
-        elif go_anon:
-            st.session_state.user = {"name": "bạn", "code": "anon", "year": yr}
-            st.rerun()
-    render_qr_card(APP_URL, title="📱 Mã QR truy cập nhanh")
-    st.stop()
-
-# ===== PHẦN 8: TRANG CHÍNH KHẢO SÁT =====
-user = st.session_state.user
-done = st.session_state.done
-completed_count = len(done)
-pct = (completed_count / len(SURVEYS)) * 100
-
-st.markdown(
-    f"""
-    <div class="hero">
-        <div>
-            <h1>{HERO_TITLE}</h1>
-            <p>Chào <b>{user['name']}</b>! {HERO_DESC}</p>
-            <span class="badge">Ẩn danh</span>
-            <span class="badge">Chỉ mất vài phút</span>
-            <span class="badge">Không cần mật khẩu</span>
+        f"""
+        <div class="hero">
+            <div style="flex: 1; min-width: 250px;">
+                <h1>{HERO_TITLE}</h1>
+                <p>{HERO_DESC}</p>
+                <span class="badge">⏱ Thời gian: 2 – 3 phút</span>
+                <span class="badge">⭐ Thang điểm: 1 – 5</span>
+                <span class="badge">🔒 Hỗ trợ ẩn danh</span>
+            </div>
+            <div class="status-pill">
+                <div style="font-size: 0.8rem; color: #64748b; font-weight: 600;">TIẾN ĐỘ CỦA BẠN</div>
+                <div style="font-size: 1.6rem; font-weight: 800; color: {ACCENT}; margin-top: 2px;">{done_count}/{total_surveys} nhóm</div>
+            </div>
         </div>
-        <div class="dots">○ ○ ○ <i>●</i> ○</div>
-    </div>
-    <div class="prog-wrap"><div class="prog-fill" style="width:{pct:.0f}%"></div></div>
-    <div class="gcs-muted">Đã hoàn thành {completed_count}/{len(SURVEYS)} nhóm khảo sát</div>
-    """,
-    unsafe_allow_html=True,
-)
-
-if st.session_state.cur:
-    s_cur = next(x for x in SURVEYS if x["id"] == st.session_state.cur)
-    st.markdown(
-        f'<div class="gcs-card"><h2>{s_cur["icon"]} {s_cur["title"]}</h2>'
-        f'<div class="gcs-muted">1 = Hoàn toàn không đồng ý · 5 = Hoàn toàn đồng ý</div></div>',
+        """,
         unsafe_allow_html=True,
     )
-    with st.form(f"form_{s_cur['id']}"):
-        chosen = []
-        for idx, q in enumerate(s_cur["qs"]):
-            key_q = f"{s_cur['id']}_{idx}"
-            default_val = st.session_state.ans.get(key_q, 4)
-            val = st.radio(
-                f"{idx + 1}. {q}",
-                options=[1, 2, 3, 4, 5],
-                index=[1, 2, 3, 4, 5].index(default_val),
-                horizontal=True,
-                key=f"radio_{key_q}",
-            )
-            chosen.append(val)
-        col_sub, col_close = st.columns([1, 1])
-        ok = col_sub.form_submit_button("Lưu & Xem kết quả")
-        cancel = col_close.form_submit_button("Đóng")
-        if ok:
-            for idx, val in enumerate(chosen):
-                st.session_state.ans[f"{s_cur['id']}_{idx}"] = val
-            avg_score = round(sum(chosen) / len(chosen), 2)
-            st.session_state.done[s_cur["id"]] = avg_score
-            post_to_sheet(
-                {
-                    "time": datetime.now(timezone.utc).isoformat(),
-                    "name": user["name"],
-                    "year": user["year"],
-                    "survey": s_cur["id"],
-                    "answers": chosen,
-                    "score": avg_score,
-                }
-            )
-            st.session_state.cur = None
-            st.rerun()
-        elif cancel:
-            st.session_state.cur = None
-            st.rerun()
 
-st.markdown("### Các nhóm tiêu chí khảo sát")
-cols = st.columns(4)
-for idx, s in enumerate(SURVEYS):
-    with cols[idx % 4]:
-        score_txt = f"<div class='gcs-muted'>Điểm: <b>{done[s['id']]}/5</b></div>" if s["id"] in done else "<div class='gcs-muted'>&nbsp;</div>"
+    # Bước 1: Chưa chọn thông tin người làm khảo sát
+    if st.session_state.user is None:
+        with st.container(border=True):
+            st.markdown("### 👋 Đăng nhập nhanh để bắt đầu")
+            st.caption("Dữ liệu đánh giá của bạn sẽ được lưu trực tiếp lên hệ thống tổng hợp của giảng viên.")
+            with st.form("student_login_form"):
+                c1, c2, c3 = st.columns([1.4, 1.4, 1])
+                with c1:
+                    name_in = st.text_input("Tên hoặc biệt danh", placeholder="VD: Minh Anh (hoặc để trống)")
+                with c2:
+                    id_in = st.text_input("MSSV / Email (không bắt buộc)", placeholder="Chỉ điền nếu muốn ghi nhận")
+                with c3:
+                    year_in = st.selectbox("Khóa / Năm học", ["Năm 1", "Năm 2", "Năm 3", "Năm 4", "Khác"])
+
+                b1, b2 = st.columns([1, 1])
+                with b1:
+                    btn_start = st.form_submit_button("Vào làm khảo sát", use_container_width=True)
+                with b2:
+                    btn_anon = st.form_submit_button("🕵️ Tiếp tục ẩn danh", use_container_width=True)
+
+                if btn_start or btn_anon:
+                    is_anon = btn_anon or not name_in.strip()
+                    st.session_state.user = {
+                        "name": "Ẩn danh" if is_anon else name_in.strip(),
+                        "student_id": "" if is_anon else id_in.strip(),
+                        "year": year_in,
+                        "anon": is_anon,
+                    }
+                    st.rerun()
+
+        render_qr_card(APP_URL)
+
+    # Bước 2: Đã vào làm khảo sát
+    else:
         st.markdown(
             f"""
-            <div class="gcs-card">
-                <div style="font-size:1.8rem;">{s['icon']}</div>
-                <h3>{s['title']}</h3>
-                <div class="gcs-muted">{s['desc']}</div>
-                {score_txt}
-            </div>
+            <div class="prog-wrap"><div class="prog-fill" style="width:{pct}%;"></div></div>
+            <div class="gcs-muted" style="margin-bottom: 14px;">Hoàn thành: <b>{done_count}/{total_surveys} nhóm</b> ({pct}%)</div>
             """,
             unsafe_allow_html=True,
         )
-        btn_label = "Làm lại" if s["id"] in done else "Bắt đầu"
-        if st.button(btn_label, key=f"open_{s['id']}", use_container_width=True):
-            st.session_state.cur = s["id"]
-            st.rerun()
 
-st.markdown("### Kết quả & Gợi ý giải pháp")
-if not done:
-    st.markdown(
-        '<div class="gcs-card"><p>Hoàn thành ít nhất 1 nhóm khảo sát để xem biểu đồ điểm và gợi ý giải pháp.</p></div>',
-        unsafe_allow_html=True,
-    )
-else:
-    lowest_id = sorted(done.keys(), key=lambda k: done[k])[0]
-    lowest_survey = next(s for s in SURVEYS if s["id"] == lowest_id)
-    bars_html = []
-    for s in SURVEYS:
-        if s["id"] in done:
-            v = done[s["id"]]
-            lbl, col = level(v)
-            bars_html.append(
-                f'<div class="bar-row"><span>{s["title"]}</span>'
-                f'<div class="bar-track"><div class="bar-fill" style="width:{v*20:.0f}%;background:{col};"></div></div>'
-                f'<b>{v}/5 · {lbl}</b></div>'
-            )
-    tips_li = "".join(f"<li>{t}</li>" for t in lowest_survey["tips"])
-    c_left, c_right = st.columns([1, 1.4])
-    with c_left:
-        st.markdown(f'<div class="gcs-card">{build_radar_svg(done)}</div>', unsafe_allow_html=True)
-    with c_right:
-        st.markdown(
-            f'<div class="gcs-card">{"".join(bars_html)}'
-            f'<div class="tips-box"><b>Gợi ý cải thiện cho "{lowest_survey["title"]}"</b><ul>{tips_li}</ul></div></div>',
-            unsafe_allow_html=True,
-        )
-    st.download_button(
-        label="📥 Tải lộ trình cải thiện (.md)",
-        data=build_markdown_report(done),
-        file_name="lo_trinh_cai_thien.md",
-        mime="text/markdown",
-    )
+        # Nếu đang mở biểu mẫu của 1 nhóm cụ thể
+        if st.session_state.cur is not None:
+            s = next(x for x in SURVEYS if x["id"] == st.session_state.cur)
+            with st.container(border=True):
+                st.markdown(f"### {s['icon']} Nhóm {s['id']}: {s['title']}")
+                st.caption("1 = Rất không đồng ý  ·  2 = Không đồng ý  ·  3 = Bình thường  ·  4 = Đồng ý  ·  5 = Rất đồng ý")
 
-render_qr_card(APP_URL, title="📱 Mã QR chia sẻ link khảo sát")
+                scores = []
+                prev_scores = st.session_state.ans.get(s["id"], [4] * len(s["qs"]))
+                for idx, q in enumerate(s["qs"]):
+                    val = st.slider(
+                        f"Câu {idx + 1}: {q}",
+                        min_value=1,
+                        max_value=5,
+                        value=int(prev_scores[idx]),
+                        key=f"q_{s['id']}_{idx}",
+                    )
+                    scores.append(val)
+
+                note_in = st.text_input(
+                    "Góp ý thêm cho nhóm tiêu chí này (không bắt buộc):",
+                    key=f"note_{s['id']}",
+                )
+
+                col_save, col_back = st.columns([1.2, 1])
+                with col_save:
+                    if st.button("✅ Lưu kết quả nhóm này", use_container_width=True):
+                        avg_score = round(sum(scores) / len(scores), 2)
+                        st.session_state.ans[s["id"]] = scores
+                        st.session_state.done[s["id"]] = avg_score
+
+                        u = st.session_state.user
+                        payload = {
+                            "timestamp": datetime.now(VN_TZ).strftime("%Y-%m-%d %H:%M:%S"),
+                            "name": u["name"],
+                            "student_id": u["student_id"],
+                            "survey_id": s["id"],
+                            "survey_title": s["title"],
+                            "year": u["year"],
+                            "scores": scores,
+                            "avg": avg_score,
+                            "note": note_in.strip(),
+                        }
+                        ok, msg = post_to_sheet(payload)
+                        if ok:
+                            st.toast(f"Đã lưu nhóm {s['id']} ({avg_score}/5) lên Google Sheets!")
+                        else:
+                            st.warning(f"Đã lưu tạm trên màn hình nhưng gửi lên Sheets gặp lỗi: {msg}")
+
+                        st.session_state.cur = None
+                        st.rerun()
+
+                with col_back:
+                    if st.button("⬅️ Quay lại danh sách", use_container_width=True):
+                        st.session_state.cur = None
+                        st.rerun()
+
+        # Danh sách 4 thẻ nhóm khảo sát
+        else:
+            cols = st.columns(2)
+            for idx, s in enumerate(SURVEYS):
+                with cols[idx % 2]:
+                    is_done = s["id"] in st.session_state.done
+                    score_txt = f" · Đã chấm: <b>{st.session_state.done[s['id']]}/5</b>" if is_done else ""
+                    st.markdown(
+                        f"""
+                        <div class="gcs-card">
+                            <div style="font-size: 1.5rem;">{s['icon']}</div>
+                            <h3>{s['title']}</h3>
+                            <div class="gcs-muted">{s['desc']}{score_txt}</div>
+                        </div>
+                        """,
+                        unsafe_allow_html=True,
+                    )
+                    btn_label = "✅ Xem / Sửa lại" if is_done else "Bắt đầu"
+                    if st.button(btn_label, key=f"start_{s['id']}"):
+                        st.session_state.cur = s["id"]
+                        st.rerun()
+
+            # Hiển thị biểu đồ & gợi ý ngay khi hoàn thành ít nhất 1 nhóm
+            if done_count >= 1:
+                st.markdown("---")
+                with st.container(border=True):
+                    st.markdown("### 📈 Kết quả & Gợi ý giải pháp học tập của bạn")
+                    c_rad, c_tip = st.columns([1, 1.3])
+                    with c_rad:
+                        st.markdown(build_radar_svg(st.session_state.done), unsafe_allow_html=True)
+                    with c_tip:
+                        lowest_id = min(st.session_state.done.keys(), key=lambda k: st.session_state.done[k])
+                        low_s = next(x for x in SURVEYS if x["id"] == lowest_id)
+                        st.markdown(
+                            f"""
+                            <div class="tips-box">
+                                <b>💡 Gợi ý ưu tiên cho nhóm "{low_s['title']}" ({st.session_state.done[lowest_id]}/5):</b>
+                                <ul style="margin: 8px 0 0 18px; padding: 0;">
+                                    {"".join(f"<li style='margin-bottom:4px;'>{t}</li>" for t in low_s['tips'])}
+                                </ul>
+                            </div>
+                            """,
+                            unsafe_allow_html=True,
+                        )
+                        st.download_button(
+                            label="📄 Tải báo cáo gợi ý (.md)",
+                            data=build_markdown_report(st.session_state.done),
+                            file_name="bao_cao_goi_y_hoc_tap.md",
+                            mime="text/markdown",
+                        )
+            else:
+                st.info("Hoàn thành ít nhất 1 nhóm khảo sát để xem biểu đồ điểm và nhận gợi ý học tập.")
+
+            render_qr_card(APP_URL)
