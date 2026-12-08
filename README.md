@@ -1,46 +1,33 @@
-# Khảo sát chất lượng giảng dạy
+# Hệ thống khảo sát chất lượng giảng dạy (Streamlit)
+Đại học Bách khoa Hà Nội · Khoa Khoa học và Công nghệ giáo dục (đơn vị thí điểm đầu tiên)
 
-Ứng dụng Streamlit tiếng Việt để sinh viên đánh giá chất lượng giảng dạy ẩn danh và nhà quản lý theo dõi kết quả.
-
-## Cài đặt và chạy
-
-Yêu cầu Python 3.10 trở lên.
-
-1. Mở PowerShell tại thư mục chứa ứng dụng.
-2. Cài các thư viện cần thiết:
-
-   ```powershell
-   python -m pip install -r requirements.txt
+## A. Chạy thử trên máy (không cần Google)
+1. Cài Python, mở Terminal trong thư mục này.
+2. `py -m pip install -r requirements.txt`
+3. `py gen_secrets.py` rồi nhập mật khẩu (>= 10 ký tự). Chép dòng `password_hash = "..."`.
+4. Tạo file `.streamlit/secrets.toml` chỉ gồm:
    ```
-
-3. Chạy ứng dụng:
-
-   ```powershell
-   python -m streamlit run app.py
+   [admin]
+   password_hash = "..."   # dán vào đây
    ```
+5. `py -m streamlit run app.py`, mở link hiện ra.
+6. Vào "Khu vực quản lý" → đăng nhập → tab "Khảo sát" → để tick "Bắt đầu từ mẫu" → đặt Trạng thái "Đang mở" → Lưu.
+7. Sang "Làm khảo sát", điền và gửi. Quay lại tab "Kết quả" để xem số liệu.
+Ở chế độ này dữ liệu nằm trong file khao_sat_local.db (chỉ để thử).
 
-4. Mở địa chỉ được hiển thị trong PowerShell. Lần đầu vào mục **Nhà quản lý**, tạo mật khẩu tối thiểu 10 ký tự.
-5. Tạo khảo sát và các tiêu chí ở mục **Tạo khảo sát**, sau đó gửi địa chỉ ứng dụng cho sinh viên.
+## B. Dùng Google Sheets (dữ liệu thật, bền vững)
+Thêm vào secrets.toml: `sheet_id`, `app_url` và mục `[gcp_service_account]` (xem secrets.toml.example).
+App tự tạo 2 tab `khao_sat` và `tra_loi` trong file Sheet; không cần nhập tay.
+Nhớ Share Sheet cho email Service Account với quyền Editor.
 
-## Sử dụng
+## C. Triển khai Streamlit Community Cloud
+Đẩy code lên GitHub (không đẩy secrets.toml và *.db), tạo app từ repo, dán nội dung secrets vào Settings > Secrets.
 
-- **Sinh viên:** chọn một khảo sát đang mở, chấm điểm từng tiêu chí từ 1 đến 5, thêm góp ý nếu muốn rồi gửi. Không cần đăng nhập.
-- **Nhà quản lý:** đăng nhập bằng mật khẩu đã tạo; tạo khảo sát, mở/đóng hoặc xóa khảo sát; xem điểm trung bình, biểu đồ và góp ý; tải dữ liệu khảo sát dưới dạng CSV.
-- Khi xóa khảo sát, toàn bộ điểm và góp ý thuộc khảo sát đó cũng bị xóa.
+## D. Checklist kiểm thử
+Sinh viên: bỏ trống câu bắt buộc → báo lỗi và giữ đáp án; gửi đủ → báo thành công; F5 → dữ liệu vẫn có; khảo sát nháp/đóng/quá hạn → không hiện.
+Quản lý: sai mật khẩu 5 lần → khóa 5 phút; đăng nhập đúng → thấy 3 tab; Làm mới; Kiểm tra kết nối; xuất CSV/XLSX; quét QR bằng điện thoại; chưa có dữ liệu → "Chưa có phản hồi hợp lệ".
 
-## Chia sẻ ứng dụng
-
-Để người khác truy cập, triển khai ứng dụng trên máy chủ hoặc dịch vụ lưu trữ có thể truy cập từ mạng của họ. Khi chạy trên máy chủ trong mạng nội bộ, có thể mở địa chỉ mạng bằng lệnh:
-
-```powershell
-python -m streamlit run app.py --server.address 0.0.0.0
-```
-
-Sau đó chia sẻ địa chỉ mạng của máy chủ. Chỉ chia sẻ mật khẩu quản lý với những người được phép xem kết quả. Nếu đưa ứng dụng lên Internet, hãy dùng kết nối HTTPS và bảo vệ máy chủ cũng như tệp dữ liệu.
-
-## Dữ liệu và quyền riêng tư
-
-- Dữ liệu khảo sát được lưu trong cơ sở dữ liệu SQLite `surveys.db` tại thư mục chạy ứng dụng. Đặt biến môi trường `SURVEY_DATABASE_PATH` để chọn vị trí lưu khác.
-- Mật khẩu quản lý được lưu dưới dạng băm có muối; ứng dụng không lưu tên hoặc email của sinh viên.
-- Ứng dụng lưu thời gian gửi phản hồi để phục vụ báo cáo. Nhà cung cấp máy chủ hoặc proxy có thể có nhật ký truy cập riêng; không thu thập thông tin nhạy cảm trong phần góp ý.
-- Dùng ổ đĩa bền vững và sao lưu `surveys.db` khi triển khai. SQLite cục bộ phù hợp cho một bản chạy ứng dụng; nhiều bản sao chạy đồng thời cần dùng dịch vụ lưu trữ dữ liệu dùng chung.
+## E. Giới hạn
+- Ẩn danh: ô văn bản có thể tự lộ danh tính nếu sinh viên viết ra.
+- 2FA, khóa đăng nhập và phiên hết hạn được kiểm tra trong app Streamlit, không phải hệ thống xác thực riêng.
+- Chưa tính "tỷ lệ hoàn thành" vì app không ghi nhận lượt bắt đầu (để giữ ẩn danh).
