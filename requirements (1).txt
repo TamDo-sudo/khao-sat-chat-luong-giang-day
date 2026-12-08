@@ -1,0 +1,7 @@
+streamlit>=1.37
+pandas>=2.0
+openpyxl>=3.1
+gspread>=6.0
+google-auth>=2.20
+pyotp>=2.9
+qrcode[pil]>=7.4
