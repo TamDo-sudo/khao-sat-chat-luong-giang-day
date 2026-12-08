@@ -10,10 +10,10 @@ APP_NAME = "Khảo sát chất lượng giảng dạy"
 APP_URL = "https://khao-sat-chat-luong-giang-day-tamdo.streamlit.app"
 HERO_TITLE = "Khảo sát chất lượng<br>giảng dạy"
 HERO_DESC = "Chọn một nhóm tiêu chí bên dưới để đánh giá chất lượng giảng dạy và nhận gợi ý cải thiện học tập phù hợp."
-SHEET_URL = "https://script.google.com/macros/s/AKfycbwbZF_WRJ_dRaRpAKyoCaGukqvxynzsK13xvJBpMNot1CAtkMFQjxKWyidQS-9JOa1bXg/exec"
+SHEET_URL = "https://script.google.com/macros/s/AKfycbw8Yc-V9fVuvt-QJSbu7OPNcWTs1q_xopZoj8t1suqXVnfEWtDZi9KWaIE8sp5jwfI/exec"
 
 # Mật khẩu chung cho TẤT CẢ nhà quản lý (đổi chuỗi bên dưới trước khi lưu)
-ADMIN_SHARED_PASSWORD = "HUST_QuanLy@2026"
+ADMIN_SHARED_PASSWORD = "HNBK2026"
 
 BG, BLUE, ACCENT, INK = "#F6EFE4", "#DCEFF6", "#F47C5A", "#1F354D"
 
